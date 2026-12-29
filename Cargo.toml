@@ -1,0 +1,18 @@
+[package]
+name = "wifi-join"
+version = "0.1.0"
+edition = "2024"
+description = "Find, join and forget WPA-Personal Wi-Fi networks (Linux with NetworkManager)"
+license = "MIT"
+repository = "https://github.com/gadgetlink/wifi-join"
+
+# Keep these minimal, every project that uses this crate inherits them.
+[dependencies]
+thiserror = "2.0.27"
+tracing = "0.1.45"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"

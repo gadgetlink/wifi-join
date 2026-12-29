@@ -1,0 +1,93 @@
+//! Find, join and forget Wi-Fi networks with a shared password
+//! (WPA-Personal: WPA2 and WPA3).
+//!
+//! Works on Linux with NetworkManager. Elsewhere every function returns
+//! [`Error::BackendMissing`].
+//!
+//! ```no_run
+//! use wifi_join::Error;
+//!
+//! # fn ask_user() -> String { String::new() }
+//! // Known networks need no password.
+//! let mut result = wifi_join::join("My Network", None);
+//! while let Err(Error::PasswordRequired | Error::WrongPassword) = result {
+//!     result = wifi_join::join("My Network", Some(&ask_user()));
+//! }
+//! # result?;
+//! # Ok::<(), Error>(())
+//! ```
+//!
+//! - All functions *block* until the system has answered, [`join`] for up to
+//!   90 seconds. In async code or a GUI, call them on another thread, e.g.
+//!   with `tokio::task::spawn_blocking`.
+//! - Run only one [`join`] at a time. NetworkManager accepts passwords from
+//!   only one `nmcli` per user, so a second one fails.
+//! - Passwords are never part of command lines, logs or errors. Only
+//!   NetworkManager saves them, in its own profile.
+
+mod error;
+mod join;
+mod nmcli;
+mod parse;
+
+pub use error::{Error, Result};
+
+use nmcli::Nmcli;
+
+/// A Wi-Fi network in range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Network {
+    /// The name of the network.
+    pub ssid: String,
+    /// Signal strength in percent.
+    pub signal: u8,
+    /// Whether it is saved on this computer, so that [`join`] can be tried
+    /// without a password.
+    pub known: bool,
+}
+
+/// Scans for networks, strongest signal first. Each SSID appears once.
+///
+/// Takes a little over 3 seconds. The list is empty if Wi-Fi is switched off.
+/// Networks that cannot be joined with this crate (open or company networks)
+/// are included, hidden ones are not.
+pub fn scan() -> Result<Vec<Network>> {
+    Nmcli::system().scan()
+}
+
+/// Returns the SSID of the network the computer is connected to, if any.
+pub fn active() -> Result<Option<String>> {
+    Nmcli::system().active()
+}
+
+/// Joins a network and waits until the connection is ready.
+///
+/// `password` can be `None` for a known network. Does nothing if the computer
+/// is already connected to `ssid`.
+///
+/// - A new network is saved, but the computer will not join it on its own
+///   later. If joining fails, it is not saved.
+/// - A known network stays saved in any case. If its saved password still
+///   works, a different `password` is ignored. If not, `password` replaces
+///   it, *even if it is wrong too*.
+/// - The previous network is left. The system may or may not return to it if
+///   joining fails.
+///
+/// # Errors
+///
+/// - [`Error::NetworkNotFound`]: not in range, or Wi-Fi is off.
+/// - [`Error::PasswordRequired`]: `password` is `None`, and there is no saved
+///   password or it is no longer accepted.
+/// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
+///   10 seconds for a new network and up to half a minute for a known one.
+/// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
+pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
+    Nmcli::system().join(ssid, password)
+}
+
+/// Deletes everything saved for a WPA-Personal network, including its
+/// password. Disconnects if it is in use. Succeeds if nothing is saved.
+pub fn forget(ssid: &str) -> Result<()> {
+    Nmcli::system().forget(ssid)
+}

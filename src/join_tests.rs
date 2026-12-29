@@ -1,0 +1,290 @@
+//! Runs the steps against `tests/fake-nmcli.sh`, never the real `nmcli`.
+//! This shows that the calls are as intended, not that connecting works.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use super::*;
+
+const PASSWORD: &str = r"right \pass";
+const PASSWORD_LINE: &str = "802-11-wireless-security.psk:right\\ \\\\pass\n";
+
+/// A fake `nmcli` with its own state directory, removed at the end.
+struct Fake {
+    dir: PathBuf,
+    nmcli: Nmcli,
+}
+
+impl Fake {
+    /// `networks` are `SIGNAL:SSID:SECURITY` lines. All accept [`PASSWORD`].
+    fn new(networks: &str) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "wifi-join-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("profiles")).unwrap();
+        fs::create_dir(dir.join("secrets")).unwrap();
+        let program = dir.join("nmcli");
+        std::os::unix::fs::symlink(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-nmcli.sh"),
+            &program,
+        )
+        .unwrap();
+        let fake = Self {
+            dir,
+            nmcli: Nmcli {
+                program,
+                scan_wait: Duration::ZERO,
+                monitor_start: Duration::ZERO,
+            },
+        };
+        fake.write("networks", networks);
+        fake.write("correct", PASSWORD_LINE);
+        for file in ["active", "args", "stdin", "events"] {
+            fake.write(file, "");
+        }
+        fake
+    }
+
+    /// Adds a saved profile whose name differs from its SSID.
+    fn save(&self, uuid: &str, ssid: &str, last_used: u64, password_line: &str) {
+        let details = format!(
+            "802-11-wireless.ssid:{ssid}\n802-11-wireless.mode:infrastructure\n\
+             802-11-wireless-security.key-mgmt:wpa-psk\nconnection.timestamp:{last_used}\n"
+        );
+        self.write(&format!("profiles/{uuid}"), &details);
+        self.write(&format!("secrets/{uuid}"), password_line);
+    }
+
+    fn write(&self, file: &str, content: &str) {
+        fs::write(self.dir.join(file), content).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.dir.join(file)).unwrap()
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.dir.join("profiles"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn was_called(&self, call: &str) -> bool {
+        self.read("args").lines().any(|line| line == call)
+    }
+
+    /// No argument of any call may contain the password, escaped or not.
+    fn assert_no_password_in_args(&self, password: &str) {
+        let args = self.read("args");
+        assert!(!args.is_empty());
+        assert!(!args.contains(password), "{args}");
+        assert!(
+            !args.contains(&password.replace('\\', r"\\").replace(' ', r"\ ")),
+            "{args}"
+        );
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn scan_merges_duplicates_and_marks_known_networks() {
+    let fake = Fake::new("40:Home:WPA2\n90:Cafe:\n70:Home:WPA2\n");
+    fake.save("u1", "Home", 5, "");
+    let networks = fake.nmcli.scan().unwrap();
+    let shown: Vec<_> = networks
+        .iter()
+        .map(|n| (n.ssid.as_str(), n.signal, n.known))
+        .collect();
+    assert_eq!(shown, [("Cafe", 90, false), ("Home", 70, true)]);
+    assert!(fake.was_called("<device><wifi><rescan>"));
+}
+
+#[test]
+fn active_network() {
+    let fake = Fake::new("");
+    assert_eq!(fake.nmcli.active().unwrap(), None);
+    fake.write("active", "no:a\nyes:b\\:c\n");
+    assert_eq!(fake.nmcli.active().unwrap().as_deref(), Some("b:c"));
+}
+
+#[test]
+fn new_network_gets_a_profile_and_the_password_through_stdin() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+    assert_eq!(fake.profiles(), ["new-1"]);
+    assert_eq!(fake.read("stdin"), PASSWORD_LINE);
+    assert!(fake.was_called(
+        "<connection><add><type><wifi><con-name><Home><ifname><*><ssid><Home>\
+         <802-11-wireless-security.key-mgmt><wpa-psk><connection.autoconnect><no>"
+    ));
+    assert!(fake.was_called("<connection><up><uuid><new-1><passwd-file></dev/stdin>"));
+    fake.assert_no_password_in_args(PASSWORD);
+}
+
+#[test]
+fn ssids_with_special_characters() {
+    for (ssid, listed) in [
+        ("password", "password"),
+        ("a:b", r"a\:b"),
+        (r"Mü \ler", r"Mü \\ler"),
+    ] {
+        let fake = Fake::new(&format!("70:{listed}:WPA2\n"));
+        fake.nmcli.join(ssid, Some(PASSWORD)).unwrap();
+        let profile = fake.read("profiles/new-1");
+        assert!(profile.contains(&format!("802-11-wireless.ssid:{ssid}\n")));
+        fake.assert_no_password_in_args(PASSWORD);
+
+        // The profile is found again and can be deleted.
+        fake.nmcli.join(ssid, None).unwrap();
+        fake.nmcli.forget(ssid).unwrap();
+        assert!(fake.profiles().is_empty(), "{ssid}");
+    }
+}
+
+#[test]
+fn known_network_needs_no_password() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("old", "Home", 1, "wrong\n");
+    fake.save("recent", "Home", 9, PASSWORD_LINE);
+    fake.nmcli.join("Home", None).unwrap();
+    assert!(fake.was_called("<connection><up><uuid><recent>"));
+    assert_eq!(fake.profiles(), ["old", "recent"]);
+}
+
+#[test]
+fn changed_password_reuses_the_profile() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, "802-11-wireless-security.psk:old-pass\n");
+    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+    assert_eq!(fake.profiles(), ["u1"]);
+    assert_eq!(fake.read("secrets/u1"), PASSWORD_LINE);
+    fake.assert_no_password_in_args(PASSWORD);
+}
+
+#[test]
+fn wrong_password_deletes_only_the_new_profile() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("other", "Other", 1, "");
+    let error = fake.nmcli.join("Home", Some("wrong-pass")).unwrap_err();
+    assert!(matches!(error, Error::WrongPassword), "{error:?}");
+    assert!(fake.was_called("<connection><down><uuid><new-1>"));
+    assert_eq!(fake.profiles(), ["other"]);
+    fake.assert_no_password_in_args("wrong-pass");
+}
+
+#[test]
+fn wrong_password_keeps_a_known_profile() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, "802-11-wireless-security.psk:old-pass\n");
+    let error = fake.nmcli.join("Home", Some("wrong-pass")).unwrap_err();
+    assert!(matches!(error, Error::WrongPassword), "{error:?}");
+    assert!(fake.was_called("<connection><down><uuid><u1>"));
+    assert_eq!(fake.profiles(), ["u1"]);
+}
+
+#[test]
+fn impossible_password_is_wrong_without_calling_nmcli() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    let error = fake.nmcli.join("Home", Some("short")).unwrap_err();
+    assert!(matches!(error, Error::WrongPassword), "{error:?}");
+    assert_eq!(fake.read("args"), "");
+}
+
+#[test]
+fn password_required_for_a_new_network() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    let error = fake.nmcli.join("Home", None).unwrap_err();
+    assert!(matches!(error, Error::PasswordRequired), "{error:?}");
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn password_required_if_the_saved_one_no_longer_works() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, "802-11-wireless-security.psk:old-pass\n");
+    let error = fake.nmcli.join("Home", None).unwrap_err();
+    assert!(matches!(error, Error::PasswordRequired), "{error:?}");
+    // Stops the attempt, so that the desktop closes its own dialog.
+    assert!(fake.was_called("<connection><down><uuid><u1>"));
+    assert_eq!(fake.profiles(), ["u1"]);
+}
+
+#[test]
+fn missing_network_is_reported_after_a_new_scan() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    let error = fake.nmcli.join("Away", Some(PASSWORD)).unwrap_err();
+    assert!(matches!(error, Error::NetworkNotFound), "{error:?}");
+    assert!(fake.was_called("<device><wifi><rescan>"));
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn network_that_disappears_while_connecting() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("up-error", "The Wi-Fi network could not be found");
+    let error = fake.nmcli.join("Home", Some(PASSWORD)).unwrap_err();
+    assert!(matches!(error, Error::NetworkNotFound), "{error:?}");
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn other_errors_keep_the_reason_and_clean_up() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("up-error", "IP configuration could not be reserved");
+    let error = fake.nmcli.join("Home", Some(PASSWORD)).unwrap_err();
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(error.to_string().contains("IP configuration"), "{error}");
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn open_and_company_networks_are_refused() {
+    let fake = Fake::new("70:Cafe:\n70:Work:WPA2 802.1X\n");
+    for ssid in ["Cafe", "Work"] {
+        let error = fake.nmcli.join(ssid, Some(PASSWORD)).unwrap_err();
+        assert!(matches!(error, Error::Other(_)), "{error:?}");
+    }
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn already_connected_does_nothing() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("active", "yes:Home\n");
+    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+    assert!(!fake.read("args").contains("<connection>"));
+}
+
+#[test]
+fn forget_deletes_all_profiles_of_the_ssid_only() {
+    let fake = Fake::new("");
+    fake.save("u1", "Home", 1, "");
+    fake.save("u2", "Home", 2, "");
+    fake.save("u3", "Other", 3, "");
+    fake.nmcli.forget("Home").unwrap();
+    assert_eq!(fake.profiles(), ["u3"]);
+    fake.nmcli.forget("Unknown").unwrap();
+    assert_eq!(fake.profiles(), ["u3"]);
+}
+
+#[test]
+fn missing_nmcli_is_reported() {
+    let mut fake = Fake::new("");
+    fake.nmcli.program = fake.dir.join("does-not-exist");
+    let error = fake.nmcli.join("Home", Some(PASSWORD)).unwrap_err();
+    assert!(matches!(error, Error::BackendMissing(_)), "{error:?}");
+}

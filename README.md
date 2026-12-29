@@ -1,1 +1,80 @@
 # wifi-join
+
+A small Rust library that finds Wi-Fi networks, joins them and forgets them.
+Made for programs that talk to devices with their own Wi-Fi hotspot.
+
+The password is never visible in the process list, logs or error messages.
+
+## Requirements
+
+- Linux with NetworkManager and its program `nmcli`. Other systems are not
+  supported yet, all functions return `Error::BackendMissing` there.
+- Networks with a shared password (WPA2 or WPA3-Personal). Open networks,
+  company networks (802.1X) and hidden SSIDs are not supported.
+
+## Example
+
+```rust
+use wifi_join::Error;
+
+for network in wifi_join::scan()? {
+    println!("{} ({} %)", network.ssid, network.signal);
+}
+
+match wifi_join::join("My Network", None) {
+    Ok(()) => println!("connected"),
+    // Ask the user, then call join("My Network", Some(&password)).
+    Err(Error::PasswordRequired | Error::WrongPassword) => println!("password needed"),
+    Err(error) => return Err(error),
+}
+```
+
+| Function | Purpose |
+| --- | --- |
+| `scan()` | Networks in range, strongest first, each SSID once |
+| `active()` | SSID of the current network |
+| `join(ssid, password)` | Join a new network, or a known one without a password |
+| `forget(ssid)` | Delete the saved network |
+
+To try it out, see [`examples/wifi.rs`](examples/wifi.rs):
+
+```sh
+cargo run --example wifi -- scan
+```
+
+## Good to know
+
+- All functions block, `join` for up to 90 seconds. Call them on another
+  thread in a GUI or async program, and run only one `join` at a time.
+- Joining leaves the current network. The hotspot of a device usually has no
+  internet access.
+- New networks are saved, but the computer does not join them on its own.
+- A wrong password for a known network replaces the saved one.
+- If the program is killed while joining a new network, its saved profile can
+  be left behind. `forget` removes it.
+
+## How it works
+
+`join` runs `nmcli connection up uuid <uuid> passwd-file /dev/stdin` and writes
+the password to standard input. `nmcli` does not report a wrong password: it
+offers the same one again until its time limit of 90 seconds. The library
+therefore watches `nmcli device monitor` and stops as soon as NetworkManager
+asks for the password once too often.
+
+This count assumes the default of NetworkManager's `connection.auth-retries`.
+With a higher value, a changed password of a known network can be reported as
+wrong although it is correct.
+
+## Status
+
+| What | State |
+| --- | --- |
+| Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
+| Scan, join (WPA2, WPA3), wrong and changed password, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
+| Real Wi-Fi hardware and devices | not tested |
+| Other versions of NetworkManager | not tested |
+| Interaction with password dialogs of the desktop | not tested |
+
+## License
+
+[MIT](LICENSE)
