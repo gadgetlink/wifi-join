@@ -23,6 +23,8 @@ impl AccessPoint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Profile {
     pub uuid: String,
+    /// Shown in lists. Can be changed freely, often equal to the SSID.
+    pub name: String,
     pub ssid: String,
     /// When it was last connected (Unix time), 0 if never.
     pub last_used: u64,
@@ -117,6 +119,7 @@ pub(crate) fn profile(uuid: &str, output: &str) -> Option<Profile> {
     }
     Some(Profile {
         uuid: uuid.to_owned(),
+        name: value("connection.id")?.to_owned(),
         ssid: value("802-11-wireless.ssid")?.to_owned(),
         last_used: value("connection.timestamp")
             .and_then(|time| time.parse().ok())
@@ -132,8 +135,8 @@ pub(crate) fn added_uuid(output: &str) -> Option<&str> {
     Some(uuid)
 }
 
-/// Whether the password can be valid for WPA-Personal at all: 8 to 63 bytes,
-/// or a key of 64 hexadecimal digits. Control characters would break the
+/// Whether the password has a form that WPA2 allows: 8 to 63 bytes, or a key
+/// of 64 hexadecimal digits. Control characters would break the
 /// line-based input of `nmcli`.
 pub(crate) fn is_possible_password(password: &str) -> bool {
     let valid_length = match password.len() {
@@ -244,7 +247,8 @@ mod tests {
 
     #[test]
     fn profile_reads_unescaped_values() {
-        let output = "802-11-wireless.ssid:Mü:l\\ler \n\
+        let output = "connection.id:My: name\n\
+                      802-11-wireless.ssid:Mü:l\\ler \n\
                       802-11-wireless.mode:infrastructure\n\
                       802-11-wireless-security.key-mgmt:wpa-psk\n\
                       connection.timestamp:17\n";
@@ -252,6 +256,7 @@ mod tests {
             profile("u1", output),
             Some(Profile {
                 uuid: "u1".to_owned(),
+                name: "My: name".to_owned(),
                 ssid: "Mü:l\\ler ".to_owned(),
                 last_used: 17,
             })

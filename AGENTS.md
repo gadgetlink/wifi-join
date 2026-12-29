@@ -12,6 +12,7 @@
 | `src/lib.rs` | Öffentliche Schnittstelle |
 | `src/parse.rs` | Reine Funktionen: Ausgabe von `nmcli` lesen, Eingabe aufbereiten |
 | `src/nmcli.rs` | `nmcli` starten, Verbindungsversuch überwachen |
+| `src/monitor.rs` | Passwortabfragen in der Ausgabe von `nmcli device monitor` zählen |
 | `src/join.rs` | Abläufe: suchen, beitreten, vergessen |
 | `tests/fake-nmcli.sh` | Ersatz für `nmcli` in den Tests aus `src/join_tests.rs` |
 
@@ -44,6 +45,7 @@
 - Falsch: das echte `nmcli` in einem automatischen Test aufrufen. Richtig: `tests/fake-nmcli.sh`.
 - Falsch: aus bestandenen Tests schließen, dass das Verbinden klappt. Richtig: „nur gegen den Ersatz getestet“ angeben.
 - Falsch: bei falschem Passwort auf eine Meldung von `nmcli` warten. Richtig: Rückfragen im `nmcli device monitor` zählen. Grund: NetworkManager fragt bis zum Zeitlimit von 90 s immer wieder nach.
+- Falsch: jede Rückfrage zählen. Richtig: nur die des eigenen Profils und nur vor Ablauf von 23 s. Grund: Sonst gelten Abfragen anderer Netze und Verbindungsabbrüche als falsches Passwort.
 - Falsch: das Passwort unverändert in den `passwd-file` schreiben. Richtig: `password_file` verwenden. Grund: `nmcli` entfernt Leerzeichen am Rand und wertet `\` aus.
 - Falsch: `nmcli --ask` verwenden. Grund: Es kann das alte Passwort vorausfüllen, das neue würde angehängt.
 

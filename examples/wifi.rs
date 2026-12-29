@@ -30,8 +30,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["forget", ssid] => wifi_join::forget(ssid),
         _ => return Err("usage: scan | active | join SSID [--password] | forget SSID".into()),
     };
-    println!("{result:?} after {:.1} s", start.elapsed().as_secs_f32());
-    Ok(())
+    eprintln!("finished after {:.1} s", start.elapsed().as_secs_f32());
+    Ok(result?)
 }
 
 /// Reads the password from standard input, so that it does not end up in the

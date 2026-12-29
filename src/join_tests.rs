@@ -54,7 +54,7 @@ impl Fake {
     /// Adds a saved profile whose name differs from its SSID.
     fn save(&self, uuid: &str, ssid: &str, last_used: u64, password_line: &str) {
         let details = format!(
-            "802-11-wireless.ssid:{ssid}\n802-11-wireless.mode:infrastructure\n\
+            "connection.id:Name of {uuid}\n802-11-wireless.ssid:{ssid}\n802-11-wireless.mode:infrastructure\n\
              802-11-wireless-security.key-mgmt:wpa-psk\nconnection.timestamp:{last_used}\n"
         );
         self.write(&format!("profiles/{uuid}"), &details);
@@ -197,6 +197,18 @@ fn wrong_password_keeps_a_known_profile() {
 }
 
 #[test]
+fn password_requests_of_another_connection_do_not_count() {
+    // NetworkManager is connecting to another network on its own.
+    let fake = Fake::new("70:Home:WPA2\n");
+    let request = "wlan0: connecting (need authentication)\n";
+    fake.write(
+        "events",
+        &format!("wlan0: using connection 'Phone'\n{request}"),
+    );
+    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+}
+
+#[test]
 fn impossible_password_is_wrong_without_calling_nmcli() {
     let fake = Fake::new("70:Home:WPA2\n");
     let error = fake.nmcli.join("Home", Some("short")).unwrap_err();
@@ -239,6 +251,17 @@ fn network_that_disappears_while_connecting() {
     let error = fake.nmcli.join("Home", Some(PASSWORD)).unwrap_err();
     assert!(matches!(error, Error::NetworkNotFound), "{error:?}");
     assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn a_timeout_ends_the_attempt_of_a_known_network() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, PASSWORD_LINE);
+    fake.write("up-timeout", "");
+    let error = fake.nmcli.join("Home", None).unwrap_err();
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(fake.was_called("<connection><down><uuid><u1>"));
+    assert_eq!(fake.profiles(), ["u1"]);
 }
 
 #[test]

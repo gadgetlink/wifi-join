@@ -76,7 +76,7 @@ impl Nmcli {
                     password,
                     rejected_at: REJECTED_AT_SAVED,
                 });
-                self.activate(&profile.uuid, credentials)?;
+                self.activate(&profile, credentials)?;
             }
             (None, _) if !points.iter().any(AccessPoint::is_personal) => {
                 return Err(Error::Other(
@@ -119,8 +119,14 @@ impl Nmcli {
         ])?;
         let uuid = parse::added_uuid(&output)
             .ok_or_else(|| Error::Other(format!("unexpected answer of nmcli: {output}")))?;
+        let profile = Profile {
+            uuid: uuid.to_owned(),
+            name: ssid.to_owned(),
+            ssid: ssid.to_owned(),
+            last_used: 0,
+        };
         let result = self.activate(
-            uuid,
+            &profile,
             Some(Credentials {
                 password,
                 rejected_at: REJECTED_AT_NEW,
@@ -190,7 +196,7 @@ impl Nmcli {
             let details = self.run(&[
                 "-t",
                 "-f",
-                "802-11-wireless.ssid,802-11-wireless.mode,\
+                "connection.id,802-11-wireless.ssid,802-11-wireless.mode,\
                  802-11-wireless-security.key-mgmt,connection.timestamp",
                 "connection",
                 "show",

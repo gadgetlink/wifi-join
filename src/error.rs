@@ -12,8 +12,9 @@ pub enum Error {
     /// The network is not in range, or Wi-Fi is switched off.
     #[error("Wi-Fi network not found")]
     NetworkNotFound,
-    /// The given password was rejected, or it can never be valid because of
-    /// its length.
+    /// The given password was rejected. Also returned without trying if it
+    /// does not have 8 to 63 bytes or 64 hexadecimal digits. WPA3 alone would
+    /// allow other lengths, but this crate does not support them.
     #[error("wrong Wi-Fi password")]
     WrongPassword,
     /// No password was given, and there is no saved one or the saved one is

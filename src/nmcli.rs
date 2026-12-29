@@ -1,16 +1,19 @@
 //! Runs the program `nmcli`.
 
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing::{debug, warn};
 
 use crate::error::{Error, Result};
-use crate::parse::{display_args, password_file};
+use crate::monitor::PasswordRequests;
+use crate::parse::{Profile, display_args, password_file};
+
+/// Exit code of `nmcli` when its time limit was reached.
+const TIMEOUT_EXPIRED: i32 = 3;
 
 /// Where `nmcli` is and how long to wait for it. Tests use a stand-in
 /// program and shorter times.
@@ -93,7 +96,8 @@ impl Nmcli {
     /// it again, `nmcli` gives the same answer, and so on until the time
     /// limit of 90 s. Therefore `nmcli device monitor` runs alongside and the
     /// requests are counted, see [`Credentials::rejected_at`].
-    pub fn activate(&self, uuid: &str, credentials: Option<Credentials>) -> Result<()> {
+    pub fn activate(&self, profile: &Profile, credentials: Option<Credentials>) -> Result<()> {
+        let uuid = profile.uuid.as_str();
         let (sender, events) = mpsc::channel();
 
         let mut monitor = self
@@ -105,7 +109,8 @@ impl Nmcli {
             .map_err(Error::BackendMissing)?;
         if let Some(output) = monitor.0.stdout.take() {
             let sender = sender.clone();
-            std::thread::spawn(move || report_password_requests(output, &sender));
+            let requests = PasswordRequests::new(&profile.name);
+            std::thread::spawn(move || report_password_requests(output, requests, &sender));
         }
         // A late start only delays the detection by one request.
         std::thread::sleep(self.monitor_start);
@@ -156,6 +161,10 @@ impl Nmcli {
                     if status.success() {
                         return Ok(());
                     }
+                    if status.code() == Some(TIMEOUT_EXPIRED) {
+                        // Only `nmcli` gave up, NetworkManager did not.
+                        self.stop_connecting(uuid);
+                    }
                     let secret = credentials.as_ref().map(|c| c.password);
                     return Err(connection_error(&errors, secret));
                 }
@@ -174,17 +183,17 @@ impl Nmcli {
     }
 }
 
-/// Counts lines like `wlan0: connecting (need authentication)` of
-/// `nmcli device monitor`, separately for each device.
-fn report_password_requests(output: impl Read, sender: &Sender<Event>) {
-    let mut requests: HashMap<String, usize> = HashMap::new();
+/// Reports the password requests in the output of `nmcli device monitor`.
+fn report_password_requests(
+    output: impl Read,
+    mut requests: PasswordRequests,
+    sender: &Sender<Event>,
+) {
     for line in BufReader::new(output).lines().map_while(|line| line.ok()) {
-        if let Some(device) = line.strip_suffix(": connecting (need authentication)") {
-            let count = requests.entry(device.to_owned()).or_default();
-            *count += 1;
-            if sender.send(Event::PasswordRequest(*count)).is_err() {
-                return; // nobody is listening any more
-            }
+        if let Some(count) = requests.read(&line, Instant::now())
+            && sender.send(Event::PasswordRequest(count)).is_err()
+        {
+            return; // nobody is listening any more
         }
     }
 }
@@ -244,24 +253,5 @@ mod tests {
         let error = connection_error("Error: bad 'secret-1'\n", Some("secret-1"));
         assert_eq!(error.to_string(), "bad '***'");
         assert!(!format!("{error:?}").contains("secret-1"));
-    }
-
-    #[test]
-    fn requests_are_counted_per_device() {
-        let output = "wlan0: connecting (need authentication)\n\
-                      wlan0: connecting (prepare)\n\
-                      wlan1: connecting (need authentication)\n\
-                      wlan0: connecting (need authentication)\n";
-        let (sender, events) = mpsc::channel();
-        report_password_requests(output.as_bytes(), &sender);
-        drop(sender);
-        let counts: Vec<usize> = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::PasswordRequest(count) => Some(count),
-                Event::PasswordMissing | Event::Finished(_) => None,
-            })
-            .collect();
-        assert_eq!(counts, [1, 1, 2]);
     }
 }

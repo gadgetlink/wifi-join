@@ -6,6 +6,7 @@
 #   active         output of the ACTIVE,SSID list
 #   correct        the passwd-file line the network accepts
 #   up-error       makes "connection up" fail with this text
+#   up-timeout     makes "connection up" reach its time limit
 #   profiles/UUID  details of a saved profile
 #   secrets/UUID   its saved passwd-file line
 #
@@ -27,7 +28,13 @@ fail() {
     exit 4
 }
 
+timeout_expired() {
+    echo "Error: Timeout expired (90 seconds)" >&2
+    exit 3
+}
+
 up() {
+    [ -e "$dir/up-timeout" ] && timeout_expired
     [ -e "$dir/up-error" ] && fail "$(cat "$dir/up-error")"
     saved=$(cat "$dir/secrets/$1" 2>/dev/null)
     given=
@@ -35,6 +42,8 @@ up() {
         given=$(cat)
         printf '%s\n' "$given" >>"$dir/stdin"
     fi
+    name=$(sed -n 's/^connection.id://p' "$dir/profiles/$1")
+    echo "wlan0: using connection '$name'" >>"$dir/events"
     need_authentication
     if [ -n "$saved" ]; then
         [ "$saved" = "$(cat "$dir/correct")" ] && exit 0
@@ -46,16 +55,17 @@ up() {
         # The desktop's own password dialog would be open now.
     else
         printf '%s\n' "$given" >"$dir/secrets/$1"
+        sleep 0.1 # the handshake
         [ "$given" = "$(cat "$dir/correct")" ] && exit 0
     fi
-    # Like the real one, keep trying. The limit only protects the tests.
+    [ -n "$given" ] && need_authentication
+    # The real one would ask again and again. Asking just once more shows
+    # whether that is enough. The limit only protects the tests.
     for _ in $(seq 200); do
         [ -e "$dir/down" ] && fail "Disconnected by user"
-        [ -n "$given" ] && need_authentication
         sleep 0.02
     done
-    echo "Error: Timeout expired (90 seconds)" >&2
-    exit 3
+    timeout_expired
 }
 
 case "$*" in
@@ -72,8 +82,8 @@ case "$*" in
     ;;
 "-t -f "*" connection show uuid "*) cat "$dir/profiles/$7" ;;
 "connection add type wifi con-name "*)
-    printf '802-11-wireless.ssid:%s\n802-11-wireless-security.key-mgmt:wpa-psk\n' \
-        "${10}" >"$dir/profiles/new-1"
+    printf 'connection.id:%s\n802-11-wireless.ssid:%s\n802-11-wireless-security.key-mgmt:wpa-psk\n' \
+        "$6" "${10}" >"$dir/profiles/new-1"
     echo "Connection '$6' (new-1) successfully added."
     ;;
 "connection up uuid "*) up "$4" "$5" "$6" ;;

@@ -27,6 +27,7 @@
 
 mod error;
 mod join;
+mod monitor;
 mod nmcli;
 mod parse;
 
@@ -57,6 +58,7 @@ pub fn scan() -> Result<Vec<Network>> {
 }
 
 /// Returns the SSID of the network the computer is connected to, if any.
+/// A connection that is still being established does not count.
 pub fn active() -> Result<Option<String>> {
     Nmcli::system().active()
 }

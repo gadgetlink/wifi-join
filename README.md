@@ -7,6 +7,7 @@ The password is never visible in the process list, logs or error messages.
 
 ## Requirements
 
+- Rust 1.88 or newer.
 - Linux with NetworkManager and its program `nmcli`. Other systems are not
   supported yet, all functions return `Error::BackendMissing` there.
 - Networks with a shared password (WPA2 or WPA3-Personal). Open networks,
@@ -59,7 +60,9 @@ cargo run --example wifi -- scan
 the password to standard input. `nmcli` does not report a wrong password: it
 offers the same one again until its time limit of 90 seconds. The library
 therefore watches `nmcli device monitor` and stops as soon as NetworkManager
-asks for the password once too often.
+asks for the password once too often. A request after 23 seconds or more does
+not count: that is NetworkManager's time limit for a network that no longer
+answers.
 
 This count assumes the default of NetworkManager's `connection.auth-retries`.
 With a higher value, a changed password of a known network can be reported as
