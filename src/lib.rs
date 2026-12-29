@@ -50,7 +50,8 @@ pub struct Network {
 
 /// Scans for networks, strongest signal first. Each SSID appears once.
 ///
-/// Takes a little over 3 seconds. The list is empty if Wi-Fi is switched off.
+/// Takes a little over 3 seconds. The list is empty if Wi-Fi is switched off,
+/// and can be incomplete shortly after it was switched on.
 /// Networks that cannot be joined with this crate (open or company networks)
 /// are included, hidden ones are not.
 pub fn scan() -> Result<Vec<Network>> {
@@ -73,6 +74,7 @@ pub fn active() -> Result<Option<String>> {
 /// - A known network stays saved in any case. If its saved password still
 ///   works, a different `password` is ignored. If not, `password` replaces
 ///   it, *even if it is wrong too*.
+/// - Replacing an outdated saved password takes up to half a minute.
 /// - The previous network is left. The system may or may not return to it if
 ///   joining fails.
 ///

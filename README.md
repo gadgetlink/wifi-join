@@ -49,6 +49,10 @@ cargo run --example wifi -- scan
   thread in a GUI or async program, and run only one `join` at a time.
 - Joining leaves the current network. The hotspot of a device usually has no
   internet access.
+- Right after Wi-Fi is switched on, or a hotspot appears, the first scan can
+  miss networks. Offer to scan again.
+- A known network whose password has changed takes up to half a minute,
+  because NetworkManager tries the old password first.
 - New networks are saved, but the computer does not join them on its own.
 - A wrong password for a known network replaces the saved one.
 - If the program is killed while joining a new network, its saved profile can
@@ -74,7 +78,8 @@ wrong although it is correct.
 | --- | --- |
 | Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
 | Scan, join (WPA2, WPA3), wrong and changed password, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
-| Real Wi-Fi hardware and devices | not tested |
+| All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand before the last fixes, on Fedora 45 with an Intel Wi-Fi card |
+| WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
 | Interaction with password dialogs of the desktop | not tested |
 
