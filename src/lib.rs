@@ -90,7 +90,8 @@ pub fn active() -> Result<Option<String>> {
 ///   keyring is locked.
 /// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
 ///   10 seconds for a new network and up to half a minute for a known one.
-/// - [`Error::Cancelled`]: [`leave`] was called for `ssid` in the meantime.
+/// - [`Error::Cancelled`]: [`leave`] or [`forget`] was called for `ssid` in the
+///   meantime.
 /// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
 pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
     Nmcli::system().join(ssid, password)
@@ -123,6 +124,9 @@ pub fn leave(ssid: &str) -> Result<()> {
 
 /// Deletes everything saved for a WPA-Personal network, including its
 /// password. Disconnects if it is in use. Succeeds if nothing is saved.
+///
+/// Also cancels a running [`join`] of this network, in the same way as
+/// [`leave`].
 pub fn forget(ssid: &str) -> Result<()> {
     Nmcli::system().forget(ssid)
 }

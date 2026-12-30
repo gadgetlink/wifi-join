@@ -101,6 +101,16 @@ impl Fake {
     /// Joins "Home" on another thread, calls `leave` once `nmcli` was called
     /// with `call`, and returns the result of joining.
     fn leave_during_join(&self, call: &str, leave: &str, password: Option<&str>) -> Result<()> {
+        self.during_join(call, password, || self.nmcli.leave(leave))
+    }
+
+    /// Like [`Fake::leave_during_join`] with any `action`.
+    fn during_join(
+        &self,
+        call: &str,
+        password: Option<&str>,
+        action: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         std::thread::scope(|scope| {
             let join = scope.spawn(|| self.nmcli.join("Home", password));
             let start = Instant::now();
@@ -109,7 +119,7 @@ impl Fake {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let start = Instant::now();
-            self.nmcli.leave(leave).unwrap();
+            action().unwrap();
             // Otherwise the join was not cancelled but ended by itself.
             assert!(start.elapsed() < LONG / 2);
             join.join().unwrap()
@@ -483,6 +493,27 @@ fn leaving_another_network_does_not_cancel_a_join() {
     fake.leave_during_join("<device><monitor>", "Cafe", Some(PASSWORD))
         .unwrap();
     assert_eq!(fake.profiles(), ["new-1"]);
+}
+
+#[test]
+fn forget_cancels_a_running_join() {
+    let mut fake = Fake::new("");
+    fake.nmcli.scan_wait = LONG;
+    let result = fake.during_join("<device><wifi><rescan>", Some(PASSWORD), || {
+        fake.nmcli.forget("Home")
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.profiles().is_empty());
+
+    // A known network is gone as well.
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, PASSWORD_LINE);
+    fake.write("up-hangs", "");
+    let result = fake.during_join("<connection><up><uuid><u1>", None, || {
+        fake.nmcli.forget("Home")
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.profiles().is_empty());
 }
 
 #[test]

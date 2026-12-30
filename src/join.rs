@@ -107,6 +107,8 @@ impl Nmcli {
 
     /// See [`crate::forget`].
     pub fn forget(&self, ssid: &str) -> Result<()> {
+        // Otherwise it could save the network again.
+        self.joins.cancel(ssid);
         for profile in self.profiles_of(ssid)? {
             self.delete(&profile.uuid)?;
         }
