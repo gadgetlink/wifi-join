@@ -54,6 +54,9 @@ cargo run --example wifi -- scan
 - A known network whose password has changed takes up to half a minute,
   because NetworkManager tries the old password first.
 - New networks are saved, but the computer does not join them on its own.
+- If a saved password is outdated, NetworkManager would let the desktop ask for
+  a new one. `join` ends the attempt before that and returns
+  `PasswordRequired`, so that only your program asks.
 - A wrong password for a known network replaces the saved one.
 - If the program is killed while joining a new network, its saved profile can
   be left behind. `forget` removes it.
@@ -81,7 +84,7 @@ wrong although it is correct.
 | All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
-| Interaction with password dialogs of the desktop | not tested |
+| No password dialog of the desktop appears if a saved password is outdated | tried by hand with GNOME 51, not tested with KDE Plasma |
 
 ## License
 
