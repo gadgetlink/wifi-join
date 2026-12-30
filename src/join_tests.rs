@@ -255,6 +255,7 @@ fn password_requests_of_another_connection_do_not_count() {
 #[test]
 fn impossible_password_is_wrong_without_calling_nmcli() {
     let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("active", "yes:Home\n"); // not even needed
     let error = fake.nmcli.join("Home", Some("short")).unwrap_err();
     assert!(matches!(error, Error::WrongPassword), "{error:?}");
     assert_eq!(fake.read("args"), "");
