@@ -31,6 +31,9 @@ pub(crate) struct Profile {
     /// Whether it uses a shared password (WPA-Personal). Profiles of company
     /// and open networks are not ours to use or delete.
     pub personal: bool,
+    /// Whether the password is stored by the desktop, for this user only,
+    /// instead of by NetworkManager.
+    pub in_keyring: bool,
 }
 
 /// Splits one line of `nmcli -t` ("terse") table output into its fields.
@@ -127,7 +130,16 @@ pub(crate) fn profile(uuid: &str, output: &str) -> Option<Profile> {
             value("802-11-wireless-security.key-mgmt"),
             Some("wpa-psk" | "sae")
         ),
+        in_keyring: value("802-11-wireless-security.psk-flags").is_some_and(is_agent_owned),
     })
+}
+
+/// Reads secret flags like `1 (agent-owned)`. They are a sum of 1 for a secret
+/// stored by the desktop, 2 for one that is never stored, and 4 for one that is
+/// not needed.
+fn is_agent_owned(flags: &str) -> bool {
+    let number = flags.split(' ').next().unwrap_or_default();
+    number.parse::<u32>().is_ok_and(|flags| flags & 3 == 1)
 }
 
 /// Finds the UUID in `Connection 'NAME' (UUID) successfully added.` The name
@@ -263,8 +275,28 @@ mod tests {
                 ssid: "Mü:l\\ler ".to_owned(),
                 last_used: 17,
                 personal: true,
+                in_keyring: false,
             })
         );
+    }
+
+    #[test]
+    fn passwords_in_the_keyring_are_recognised() {
+        for (flags, expected) in [
+            ("0", false),
+            ("0 (none)", false),
+            ("1", true),
+            ("1 (agent-owned)", true),
+            ("2 (not saved)", false),
+            ("3 (agent-owned, not saved)", false),
+            ("5 (agent-owned, not required)", true),
+            ("", false),
+        ] {
+            assert_eq!(is_agent_owned(flags), expected, "{flags}");
+        }
+        let output = "connection.id:a\n802-11-wireless.ssid:a\n\
+                      802-11-wireless-security.psk-flags:1\n";
+        assert!(profile("u1", output).unwrap().in_keyring);
     }
 
     #[test]

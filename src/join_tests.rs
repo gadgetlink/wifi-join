@@ -44,6 +44,7 @@ impl Fake {
                 program,
                 scan_wait: Duration::ZERO,
                 monitor_start: Duration::ZERO,
+                keyring_wait: Duration::ZERO,
                 // Not shared, because tests run in parallel.
                 joins: Box::leak(Box::new(RunningJoins::new())),
             },
@@ -64,6 +65,16 @@ impl Fake {
         );
         self.write(&format!("profiles/{uuid}"), &details);
         self.write(&format!("secrets/{uuid}"), password_line);
+    }
+
+    /// Adds a saved profile whose password is in the desktop's keyring.
+    fn save_in_keyring(&self, uuid: &str, ssid: &str) {
+        self.save(uuid, ssid, 1, "");
+        let details = self.read(&format!("profiles/{uuid}"));
+        self.write(
+            &format!("profiles/{uuid}"),
+            &format!("{details}802-11-wireless-security.psk-flags:1\n"),
+        );
     }
 
     fn write(&self, file: &str, content: &str) {
@@ -249,13 +260,66 @@ fn password_required_for_a_new_network() {
 
 #[test]
 fn password_required_if_the_saved_one_no_longer_works() {
-    let fake = Fake::new("70:Home:WPA2\n");
+    let mut fake = Fake::new("70:Home:WPA2\n");
+    fake.nmcli.keyring_wait = LONG;
+    let start = Instant::now();
     fake.save("u1", "Home", 1, "802-11-wireless-security.psk:old-pass\n");
     let error = fake.nmcli.join("Home", None).unwrap_err();
     assert!(matches!(error, Error::PasswordRequired), "{error:?}");
+    // The keyring has nothing to do with it, so there is no wait.
+    assert!(start.elapsed() < LONG / 2);
     // Stops the attempt, so that the desktop closes its own dialog.
     assert!(fake.was_called("<connection><down><uuid><u1>"));
     assert_eq!(fake.profiles(), ["u1"]);
+}
+
+#[test]
+fn password_in_the_keyring_is_used() {
+    let mut fake = Fake::new("70:Home:WPA2\n");
+    fake.nmcli.keyring_wait = LONG;
+    fake.save_in_keyring("u1", "Home");
+    fake.write("keyring", PASSWORD_LINE);
+    fake.nmcli.join("Home", None).unwrap();
+    assert!(!fake.read("args").contains("<connection><down>"));
+}
+
+#[test]
+fn password_required_if_the_keyring_cannot_help() {
+    let start = Instant::now();
+    // Outdated, not there, no keyring. Only the second one needs the time limit.
+    for (keyring, wait) in [
+        (Some("802-11-wireless-security.psk:old-pass\n"), LONG),
+        (Some(""), Duration::from_millis(100)),
+        (None, LONG),
+    ] {
+        let mut fake = Fake::new("70:Home:WPA2\n");
+        fake.nmcli.keyring_wait = wait;
+        fake.save_in_keyring("u1", "Home");
+        if let Some(line) = keyring {
+            fake.write("keyring", line);
+        }
+        let error = fake.nmcli.join("Home", None).unwrap_err();
+        assert!(
+            matches!(error, Error::PasswordRequired),
+            "{keyring:?} {error:?}"
+        );
+        // Closes the desktop's dialog.
+        assert_eq!(
+            fake.was_called("<connection><down><uuid><u1>"),
+            keyring.is_some()
+        );
+        assert_eq!(fake.profiles(), ["u1"]);
+    }
+    assert!(start.elapsed() < LONG / 2);
+}
+
+#[test]
+fn a_given_password_goes_before_the_keyring() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save_in_keyring("u1", "Home");
+    fake.write("keyring", "802-11-wireless-security.psk:old-pass\n");
+    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+    assert_eq!(fake.read("stdin"), PASSWORD_LINE);
 }
 
 #[test]

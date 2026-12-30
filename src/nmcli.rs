@@ -10,7 +10,8 @@ use tracing::{debug, warn};
 
 use crate::cancel::{RunningJoin, RunningJoins};
 use crate::error::{Error, Result};
-use crate::monitor::PasswordRequests;
+use crate::keyring::KeyringWait;
+use crate::monitor::{PasswordRequests, Step};
 use crate::parse::{Profile, display_args, password_file};
 
 /// Exit code of `nmcli` when its time limit was reached.
@@ -27,6 +28,9 @@ pub(crate) struct Nmcli {
     pub scan_wait: Duration,
     /// Time `nmcli device monitor` gets to start before connecting.
     pub monitor_start: Duration,
+    /// Time the desktop's keyring gets to provide a password. Its password
+    /// dialog can be open meanwhile.
+    pub keyring_wait: Duration,
     /// Shared by all calls in this process.
     pub joins: &'static RunningJoins,
 }
@@ -40,8 +44,8 @@ pub(crate) struct Credentials<'a> {
 
 /// What the reader threads of [`Nmcli::activate`] report.
 enum Event {
-    /// NetworkManager asked for a password for the n-th time.
-    PasswordRequest(usize),
+    /// `nmcli device monitor` reported this.
+    Monitor(Step),
     /// `nmcli` was asked for a password but has none.
     PasswordMissing,
     /// `nmcli connection up` ended with this error output.
@@ -68,6 +72,7 @@ impl Nmcli {
             program: PathBuf::from("nmcli"),
             scan_wait: Duration::from_secs(3),
             monitor_start: Duration::from_millis(300),
+            keyring_wait: Duration::from_secs(2),
             joins: &JOINS,
         }
     }
@@ -123,7 +128,7 @@ impl Nmcli {
         if let Some(output) = monitor.0.stdout.take() {
             let sender = sender.clone();
             let requests = PasswordRequests::new(&profile.name);
-            std::thread::spawn(move || report_password_requests(output, requests, &sender));
+            std::thread::spawn(move || report_steps(output, requests, &sender));
         }
         // A late start only delays the detection by one request.
         join.wait(self.monitor_start)?;
@@ -153,12 +158,31 @@ impl Nmcli {
             debug!("nmcli did not read the password: {error}");
         }
 
+        let mut keyring = (credentials.is_none() && profile.in_keyring)
+            .then(|| KeyringWait::new(self.keyring_wait));
         loop {
             let event = events.recv_timeout(CANCEL_CHECK);
             // Also if it has just succeeded.
             if join.is_cancelled() {
                 self.stop_connecting(uuid);
                 return Err(Error::Cancelled);
+            }
+            if let Some(keyring) = &mut keyring {
+                let now = Instant::now();
+                let hopeless = match &event {
+                    Ok(Event::Monitor(step)) => keyring.step(*step, now),
+                    Ok(Event::PasswordMissing) => {
+                        keyring.password_missing(now);
+                        Ok(())
+                    }
+                    // The result counts, even if it arrives late.
+                    Ok(Event::Finished(_)) => Ok(()),
+                    Err(_) => keyring.check(now),
+                };
+                if let Err(error) = hopeless {
+                    self.stop_connecting(uuid);
+                    return Err(error);
+                }
             }
             let event = match event {
                 Ok(event) => event,
@@ -168,13 +192,13 @@ impl Nmcli {
                 }
             };
             match (event, &credentials) {
-                (Event::PasswordRequest(count), Some(credentials))
+                (Event::Monitor(Step::Requested(count)), Some(credentials))
                     if count >= credentials.rejected_at =>
                 {
                     self.stop_connecting(uuid);
                     return Err(Error::WrongPassword);
                 }
-                (Event::PasswordMissing, None) => {
+                (Event::PasswordMissing, None) if keyring.is_none() => {
                     // Otherwise NetworkManager would go on to ask the desktop,
                     // which opens its own password dialog.
                     self.stop_connecting(uuid);
@@ -194,7 +218,7 @@ impl Nmcli {
                     let secret = credentials.as_ref().map(|c| c.password);
                     return Err(connection_error(&errors, secret));
                 }
-                (Event::PasswordRequest(_) | Event::PasswordMissing, _) => {}
+                (Event::Monitor(_) | Event::PasswordMissing, _) => {}
             }
         }
     }
@@ -208,15 +232,11 @@ impl Nmcli {
     }
 }
 
-/// Reports the password requests in the output of `nmcli device monitor`.
-fn report_password_requests(
-    output: impl Read,
-    mut requests: PasswordRequests,
-    sender: &Sender<Event>,
-) {
+/// Reports the steps in the output of `nmcli device monitor`.
+fn report_steps(output: impl Read, mut requests: PasswordRequests, sender: &Sender<Event>) {
     for line in BufReader::new(output).lines().map_while(|line| line.ok()) {
-        if let Some(count) = requests.read(&line, Instant::now())
-            && sender.send(Event::PasswordRequest(count)).is_err()
+        if let Some(step) = requests.read(&line, Instant::now())
+            && sender.send(Event::Monitor(step)).is_err()
         {
             return; // nobody is listening any more
         }
@@ -242,6 +262,10 @@ fn connection_error(errors: &str, password: Option<&str>) -> Error {
     if errors.contains("The Wi-Fi network could not be found") {
         return Error::NetworkNotFound;
     }
+    // Neither `nmcli` nor a keyring had one.
+    if password.is_none() && errors.contains("Secrets were required, but not provided") {
+        return Error::PasswordRequired;
+    }
     let mut text = errors
         .lines()
         .find_map(|line| line.strip_prefix("Error: "))
@@ -265,6 +289,16 @@ mod tests {
         assert!(matches!(
             connection_error(missing, None),
             Error::NetworkNotFound
+        ));
+        let secrets =
+            "Error: Connection activation failed: Secrets were required, but not provided\n";
+        assert!(matches!(
+            connection_error(secrets, None),
+            Error::PasswordRequired
+        ));
+        assert!(matches!(
+            connection_error(secrets, Some("secret-1")),
+            Error::Other(_)
         ));
         let other = "noise\nError: Timeout expired (90 seconds)\nHint: use 'journalctl'\n";
         assert_eq!(

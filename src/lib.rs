@@ -28,6 +28,7 @@
 mod cancel;
 mod error;
 mod join;
+mod keyring;
 mod monitor;
 mod nmcli;
 mod parse;
@@ -74,7 +75,8 @@ pub fn active() -> Result<Option<String>> {
 ///   later. If joining fails, it is not saved.
 /// - A known network stays saved in any case. If its saved password still
 ///   works, a different `password` is ignored. If not, `password` replaces
-///   it, *even if it is wrong too*.
+///   it, *even if it is wrong too*. A password in the desktop's keyring is not
+///   replaced: `password` is then used once, instead of the saved one.
 /// - Replacing an outdated saved password takes up to half a minute.
 /// - The previous network is left. The system may or may not return to it if
 ///   joining fails.
@@ -83,7 +85,9 @@ pub fn active() -> Result<Option<String>> {
 ///
 /// - [`Error::NetworkNotFound`]: not in range, or Wi-Fi is off.
 /// - [`Error::PasswordRequired`]: `password` is `None`, and there is no saved
-///   password or it is no longer accepted.
+///   password or it is no longer accepted. If the desktop's keyring keeps the
+///   password, it gets 2 seconds to provide it. That may be too short if the
+///   keyring is locked.
 /// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
 ///   10 seconds for a new network and up to half a minute for a known one.
 /// - [`Error::Cancelled`]: [`leave`] was called for `ssid` in the meantime.

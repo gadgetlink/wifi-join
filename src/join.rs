@@ -155,6 +155,7 @@ impl Nmcli {
             ssid: ssid.to_owned(),
             last_used: 0,
             personal: true,
+            in_keyring: false,
         };
         let result = self.activate(
             running,
@@ -245,7 +246,8 @@ impl Nmcli {
                 "-t",
                 "-f",
                 "connection.id,802-11-wireless.ssid,802-11-wireless.mode,\
-                 802-11-wireless-security.key-mgmt,connection.timestamp",
+                 802-11-wireless-security.key-mgmt,802-11-wireless-security.psk-flags,\
+                 connection.timestamp",
                 "connection",
                 "show",
                 "uuid",

@@ -8,6 +8,9 @@
 #   up-error       makes "connection up" fail with this text
 #   up-timeout     makes "connection up" reach its time limit
 #   up-hangs       makes "connection up" run until "connection down"
+#   keyring        the passwd-file line in the desktop's keyring, for profiles
+#                  with psk-flags 1. Empty if the keyring has no password. No
+#                  file if there is no keyring at all
 #   active-profiles  output of the UUID,TYPE list of active profiles
 #   down-error     makes "connection down" fail. With the text "already ended",
 #                  the profile is no longer active afterwards
@@ -46,6 +49,21 @@ wait_for_down() {
     timeout_expired
 }
 
+# NetworkManager asks nmcli, then the keyring.
+up_with_keyring() {
+    need_authentication
+    echo "Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option." >&2
+    [ -e "$dir/keyring" ] || fail "Secrets were required, but not provided"
+    if [ -s "$dir/keyring" ]; then
+        echo "wlan0: connecting (prepare)" >>"$dir/events"
+        sleep 0.1 # the handshake
+        [ "$(cat "$dir/keyring")" = "$(cat "$dir/correct")" ] && exit 0
+        need_authentication
+    fi
+    # The desktop's own password dialog is open now.
+    wait_for_down
+}
+
 up() {
     [ -e "$dir/up-hangs" ] && wait_for_down
     [ -e "$dir/up-timeout" ] && timeout_expired
@@ -58,6 +76,7 @@ up() {
     fi
     name=$(sed -n 's/^connection.id://p' "$dir/profiles/$1")
     echo "wlan0: using connection '$name'" >>"$dir/events"
+    [ -z "$given" ] && grep -q '^802-11-wireless-security.psk-flags:1' "$dir/profiles/$1" && up_with_keyring
     need_authentication
     if [ -n "$saved" ]; then
         [ "$saved" = "$(cat "$dir/correct")" ] && exit 0
