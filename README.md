@@ -1,6 +1,6 @@
 # wifi-join
 
-A small Rust library that finds Wi-Fi networks, joins them and forgets them.
+A small Rust library that finds Wi-Fi networks, joins, leaves and forgets them.
 Made for programs that talk to devices with their own Wi-Fi hotspot.
 
 The password is never visible in the process list, logs or error messages.
@@ -35,6 +35,7 @@ match wifi_join::join("My Network", None) {
 | `scan()` | Networks in range, strongest first, each SSID once |
 | `active()` | SSID of the current network |
 | `join(ssid, password)` | Join a new network, or a known one without a password |
+| `leave(ssid)` | Disconnect, but keep the network saved |
 | `forget(ssid)` | Delete the saved network |
 
 To try it out, see [`examples/wifi.rs`](examples/wifi.rs):
@@ -53,6 +54,8 @@ cargo run --example wifi -- scan
   miss networks. Offer to scan again.
 - A known network whose password has changed takes up to half a minute,
   because NetworkManager tries the old password first.
+- After `leave`, the system decides what happens. NetworkManager usually returns
+  to the previous network if that may connect automatically.
 - New networks are saved, but the computer does not join them on its own.
 - If a saved password is outdated, NetworkManager lets the desktop ask for a new
   one. `join` ends the attempt at once and returns `PasswordRequired`, so that
@@ -80,7 +83,7 @@ wrong although it is correct.
 | What | State |
 | --- | --- |
 | Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
-| Scan, join (WPA2, WPA3), wrong and changed password, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
+| Scan, join (WPA2, WPA3), wrong and changed password, leave, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
 | All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |

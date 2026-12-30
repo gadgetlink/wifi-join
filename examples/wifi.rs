@@ -5,10 +5,11 @@
 //! cargo run --example wifi -- active
 //! cargo run --example wifi -- join "My Network"             # known network
 //! cargo run --example wifi -- join "My Network" --password  # asks for it
+//! cargo run --example wifi -- leave "My Network"
 //! cargo run --example wifi -- forget "My Network"
 //! ```
 //!
-//! `join` and `forget` change the computer's Wi-Fi connection.
+//! `join`, `leave` and `forget` change the computer's Wi-Fi connection.
 
 use std::error::Error;
 use std::time::Instant;
@@ -27,8 +28,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["active"] => wifi_join::active().map(|ssid| println!("{ssid:?}")),
         ["join", ssid] => wifi_join::join(ssid, None),
         ["join", ssid, "--password"] => wifi_join::join(ssid, Some(&read_password()?)),
+        ["leave", ssid] => wifi_join::leave(ssid),
         ["forget", ssid] => wifi_join::forget(ssid),
-        _ => return Err("usage: scan | active | join SSID [--password] | forget SSID".into()),
+        _ => {
+            return Err(
+                "usage: scan | active | join SSID [--password] | leave SSID | forget SSID".into(),
+            );
+        }
     };
     eprintln!("finished after {:.1} s", start.elapsed().as_secs_f32());
     Ok(result?)

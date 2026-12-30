@@ -28,6 +28,9 @@ pub(crate) struct Profile {
     pub ssid: String,
     /// When it was last connected (Unix time), 0 if never.
     pub last_used: u64,
+    /// Whether it uses a shared password (WPA-Personal). Profiles of company
+    /// and open networks are not ours to use or delete.
+    pub personal: bool,
 }
 
 /// Splits one line of `nmcli -t` ("terse") table output into its fields.
@@ -96,12 +99,11 @@ pub(crate) fn wifi_uuids(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// Reads the details of one profile, one `field:value` per line. Unlike in
-/// tables, `nmcli` does not escape the value here.
+/// Reads the details of one Wi-Fi profile, one `field:value` per line. Unlike
+/// in tables, `nmcli` does not escape the value here.
 ///
-/// Returns `None` unless it is a WPA-Personal profile for joining a network:
-/// company networks, open networks and the computer's own hotspot are not
-/// ours to use or delete.
+/// Returns `None` unless it is a profile for joining a network: the
+/// computer's own hotspot is not ours to touch.
 pub(crate) fn profile(uuid: &str, output: &str) -> Option<Profile> {
     let value = |field: &str| {
         output
@@ -109,9 +111,6 @@ pub(crate) fn profile(uuid: &str, output: &str) -> Option<Profile> {
             .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
     };
     if !matches!(
-        value("802-11-wireless-security.key-mgmt"),
-        Some("wpa-psk" | "sae")
-    ) || !matches!(
         value("802-11-wireless.mode"),
         None | Some("" | "infrastructure")
     ) {
@@ -124,6 +123,10 @@ pub(crate) fn profile(uuid: &str, output: &str) -> Option<Profile> {
         last_used: value("connection.timestamp")
             .and_then(|time| time.parse().ok())
             .unwrap_or(0),
+        personal: matches!(
+            value("802-11-wireless-security.key-mgmt"),
+            Some("wpa-psk" | "sae")
+        ),
     })
 }
 
@@ -259,17 +262,27 @@ mod tests {
                 name: "My: name".to_owned(),
                 ssid: "Mü:l\\ler ".to_owned(),
                 last_used: 17,
+                personal: true,
             })
         );
     }
 
     #[test]
-    fn profile_ignores_company_open_and_own_hotspot_profiles() {
-        let company = "802-11-wireless.ssid:a\n802-11-wireless-security.key-mgmt:wpa-eap\n";
-        let open = "802-11-wireless.ssid:a\n802-11-wireless.mode:infrastructure\n";
-        let hotspot = "802-11-wireless.ssid:a\n802-11-wireless.mode:ap\n\
+    fn company_and_open_profiles_are_not_personal() {
+        let company = "connection.id:a\n802-11-wireless.ssid:a\n\
+                       802-11-wireless-security.key-mgmt:wpa-eap\n";
+        let open = "connection.id:a\n802-11-wireless.ssid:a\n\
+                    802-11-wireless.mode:infrastructure\n";
+        for output in [company, open] {
+            assert!(!profile("u1", output).unwrap().personal, "{output}");
+        }
+    }
+
+    #[test]
+    fn profile_ignores_the_own_hotspot() {
+        let hotspot = "connection.id:a\n802-11-wireless.ssid:a\n802-11-wireless.mode:ap\n\
                        802-11-wireless-security.key-mgmt:wpa-psk\n";
-        for output in [company, open, hotspot, ""] {
+        for output in [hotspot, ""] {
             assert_eq!(profile("u1", output), None, "{output}");
         }
     }

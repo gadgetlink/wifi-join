@@ -98,6 +98,20 @@ impl Nmcli {
         Ok(())
     }
 
+    /// See [`crate::leave`].
+    pub fn leave(&self, ssid: &str) -> Result<()> {
+        for profile in self.active_profiles_of(ssid)? {
+            if let Err(error) = self.run(&["connection", "down", "uuid", &profile.uuid]) {
+                // It may have ended by itself in the meantime.
+                if self.active_profiles_of(ssid)?.contains(&profile) {
+                    return Err(error);
+                }
+                debug!("'{ssid}' was no longer connected: {error}");
+            }
+        }
+        Ok(())
+    }
+
     /// Creates a profile and connects with it. If that fails, the profile is
     /// deleted again.
     fn join_new(&self, ssid: &str, password: &str) -> Result<()> {
@@ -124,6 +138,7 @@ impl Nmcli {
             name: ssid.to_owned(),
             ssid: ssid.to_owned(),
             last_used: 0,
+            personal: true,
         };
         let result = self.activate(
             &profile,
@@ -190,7 +205,23 @@ impl Nmcli {
 
     /// All saved WPA-Personal profiles.
     fn profiles(&self) -> Result<Vec<Profile>> {
-        let list = self.run(&["-t", "-f", "UUID,TYPE", "connection", "show"])?;
+        let mut profiles = self.read_profiles(&["-t", "-f", "UUID,TYPE", "connection", "show"])?;
+        profiles.retain(|profile| profile.personal);
+        Ok(profiles)
+    }
+
+    /// Profiles of any kind that are connected to the network or are just
+    /// connecting.
+    fn active_profiles_of(&self, ssid: &str) -> Result<Vec<Profile>> {
+        let mut profiles =
+            self.read_profiles(&["-t", "-f", "UUID,TYPE", "connection", "show", "--active"])?;
+        profiles.retain(|profile| profile.ssid == ssid);
+        Ok(profiles)
+    }
+
+    /// Reads the details of all Wi-Fi profiles in the output of `list`.
+    fn read_profiles(&self, list: &[&str]) -> Result<Vec<Profile>> {
+        let list = self.run(list)?;
         let mut profiles = Vec::new();
         for uuid in parse::wifi_uuids(&list) {
             let details = self.run(&[

@@ -3,7 +3,7 @@ name = "wifi-join"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Find, join and forget WPA-Personal Wi-Fi networks (Linux with NetworkManager)"
+description = "Find, join, leave and forget WPA-Personal Wi-Fi networks (Linux with NetworkManager)"
 license = "MIT"
 repository = "https://github.com/gadgetlink/wifi-join"
 
