@@ -45,6 +45,7 @@ impl Fake {
                 scan_wait: Duration::ZERO,
                 monitor_start: Duration::ZERO,
                 keyring_wait: Duration::ZERO,
+                cancel_check: Duration::from_millis(5),
                 // Not shared, because tests run in parallel.
                 joins: Box::leak(Box::new(RunningJoins::new())),
             },
@@ -101,6 +102,16 @@ impl Fake {
     /// Joins "Home" on another thread, calls `leave` once `nmcli` was called
     /// with `call`, and returns the result of joining.
     fn leave_during_join(&self, call: &str, leave: &str, password: Option<&str>) -> Result<()> {
+        self.during_join(call, password, || self.nmcli.leave(leave))
+    }
+
+    /// Like [`Fake::leave_during_join`] with any `action`.
+    fn during_join(
+        &self,
+        call: &str,
+        password: Option<&str>,
+        action: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         std::thread::scope(|scope| {
             let join = scope.spawn(|| self.nmcli.join("Home", password));
             let start = Instant::now();
@@ -109,9 +120,30 @@ impl Fake {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let start = Instant::now();
-            self.nmcli.leave(leave).unwrap();
+            action().unwrap();
             // Otherwise the join was not cancelled but ended by itself.
             assert!(start.elapsed() < LONG / 2);
+            join.join().unwrap()
+        })
+    }
+
+    /// Joins "Home" and cancels it exactly while `nmcli` works on `call`.
+    fn cancel_at(&self, call: &str) -> Result<()> {
+        let wait_until = |done: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                assert!(start.elapsed() < LONG / 2, "{call}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        self.write("wait-at", call);
+        std::thread::scope(|scope| {
+            let join = scope.spawn(|| self.nmcli.join("Home", Some(PASSWORD)));
+            wait_until(&|| self.read("args").contains(call));
+            let leave = scope.spawn(|| self.nmcli.leave("Home"));
+            wait_until(&|| self.nmcli.joins.is_cancelling());
+            fs::remove_file(self.dir.join("wait-at")).unwrap();
+            leave.join().unwrap().unwrap();
             join.join().unwrap()
         })
     }
@@ -245,6 +277,7 @@ fn password_requests_of_another_connection_do_not_count() {
 #[test]
 fn impossible_password_is_wrong_without_calling_nmcli() {
     let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("active", "yes:Home\n"); // not even needed
     let error = fake.nmcli.join("Home", Some("short")).unwrap_err();
     assert!(matches!(error, Error::WrongPassword), "{error:?}");
     assert_eq!(fake.read("args"), "");
@@ -374,9 +407,12 @@ fn open_and_company_networks_are_refused() {
 #[test]
 fn already_connected_does_nothing() {
     let fake = Fake::new("70:Home:WPA2\n");
-    fake.write("active", "yes:Home\n");
-    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
-    assert!(!fake.read("args").contains("<connection>"));
+    // The second line is from another Wi-Fi card.
+    for active in ["yes:Home\n", "yes:Other\nyes:Home\n"] {
+        fake.write("active", active);
+        fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+        assert!(!fake.read("args").contains("<connection>"), "{active}");
+    }
 }
 
 #[test]
@@ -477,12 +513,51 @@ fn a_cancelled_join_keeps_a_known_profile() {
 }
 
 #[test]
+fn a_join_that_succeeds_while_being_cancelled_is_undone() {
+    let mut fake = Fake::new("70:Home:WPA2\n");
+    fake.nmcli.cancel_check = LONG; // notices it only when nmcli has ended
+    let result = fake.cancel_at("<connection><up><uuid><new-1>");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.was_called("<connection><down><uuid><new-1>"));
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn a_join_that_fails_while_being_cancelled_reports_that_it_was_cancelled() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("add-error", "refused");
+    let result = fake.cancel_at("<connection><add>");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+}
+
+#[test]
 fn leaving_another_network_does_not_cancel_a_join() {
     let mut fake = Fake::new("70:Home:WPA2\n");
     fake.nmcli.monitor_start = Duration::from_millis(300);
     fake.leave_during_join("<device><monitor>", "Cafe", Some(PASSWORD))
         .unwrap();
     assert_eq!(fake.profiles(), ["new-1"]);
+}
+
+#[test]
+fn forget_cancels_a_running_join() {
+    let mut fake = Fake::new("");
+    fake.nmcli.scan_wait = LONG;
+    let result = fake.during_join("<device><wifi><rescan>", Some(PASSWORD), || {
+        fake.nmcli.forget("Home")
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.profiles().is_empty());
+
+    // A known network is gone as well.
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.save("u1", "Home", 1, PASSWORD_LINE);
+    fake.write("up-hangs", "");
+    let result = fake.during_join("<connection><up><uuid><u1>", None, || {
+        fake.nmcli.forget("Home")
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.profiles().is_empty());
 }
 
 #[test]

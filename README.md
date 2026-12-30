@@ -48,8 +48,8 @@ cargo run --example wifi -- scan
 
 - All functions block, `join` for up to 90 seconds. Call them on another
   thread in a GUI or async program, and run only one `join` at a time.
-- To cancel a running `join`, call `leave` with the same SSID on another thread.
-  `join` then returns `Error::Cancelled`.
+- To cancel a running `join`, call `leave` or `forget` with the same SSID on
+  another thread. `join` then returns `Error::Cancelled`.
 - Joining leaves the current network. The hotspot of a device usually has no
   internet access.
 - Right after Wi-Fi is switched on, or a hotspot appears, the first scan can

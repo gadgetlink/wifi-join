@@ -11,6 +11,9 @@
 #   keyring        the passwd-file line in the desktop's keyring, for profiles
 #                  with psk-flags 1. Empty if the keyring has no password. No
 #                  file if there is no keyring at all
+#   wait-at        a call, or its beginning, as in "args". It waits until this
+#                  file is removed
+#   add-error      makes "connection add" fail with this text
 #   active-profiles  output of the UUID,TYPE list of active profiles
 #   down-error     makes "connection down" fail. With the text "already ended",
 #                  the profile is no longer active afterwards
@@ -25,6 +28,16 @@ dir=$(dirname "$0")
 # One single write, because "monitor" and "up" run at the same time.
 call=$(printf '<%s>' "$@")
 printf '%s\n' "$call" >>"$dir/args"
+wait_at=$(cat "$dir/wait-at" 2>/dev/null)
+case "$call" in
+"${wait_at:-none}"*)
+    # The limit only protects the tests.
+    for _ in $(seq 1000); do
+        [ -e "$dir/wait-at" ] || break
+        sleep 0.02
+    done
+    ;;
+esac
 
 need_authentication() {
     echo "wlan0: connecting (need authentication)" >>"$dir/events"
@@ -112,6 +125,7 @@ case "$*" in
 "-t -f UUID,TYPE connection show --active") cat "$dir/active-profiles" ;;
 "-t -f "*" connection show uuid "*) cat "$dir/profiles/$7" ;;
 "connection add type wifi con-name "*)
+    [ -e "$dir/add-error" ] && fail "$(cat "$dir/add-error")"
     printf 'connection.id:%s\n802-11-wireless.ssid:%s\n802-11-wireless-security.key-mgmt:wpa-psk\n' \
         "$6" "${10}" >"$dir/profiles/new-1"
     echo "Connection '$6' (new-1) successfully added."

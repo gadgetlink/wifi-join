@@ -74,6 +74,12 @@ impl RunningJoins {
             .unwrap_or_else(PoisonError::into_inner);
     }
 
+    /// Whether a join was cancelled and has not ended yet.
+    #[cfg(test)]
+    pub fn is_cancelling(&self) -> bool {
+        self.lock().joins.iter().any(|entry| entry.cancelled)
+    }
+
     /// Every change to the state is complete in itself, so it stays usable
     /// even if another thread panicked.
     fn lock(&self) -> MutexGuard<'_, State> {

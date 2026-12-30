@@ -61,7 +61,8 @@ pub fn scan() -> Result<Vec<Network>> {
 }
 
 /// Returns the SSID of the network the computer is connected to, if any.
-/// A connection that is still being established does not count.
+/// A connection that is still being established does not count. If several
+/// Wi-Fi cards are connected, it is the network of one of them.
 pub fn active() -> Result<Option<String>> {
     Nmcli::system().active()
 }
@@ -69,7 +70,7 @@ pub fn active() -> Result<Option<String>> {
 /// Joins a network and waits until the connection is ready.
 ///
 /// `password` can be `None` for a known network. Does nothing if the computer
-/// is already connected to `ssid`.
+/// is already connected to `ssid`, with any of its Wi-Fi cards.
 ///
 /// - A new network is saved, but the computer will not join it on its own
 ///   later. If joining fails, it is not saved.
@@ -78,8 +79,8 @@ pub fn active() -> Result<Option<String>> {
 ///   it, *even if it is wrong too*. A password in the desktop's keyring is not
 ///   replaced: `password` is then used once, instead of the saved one.
 /// - Replacing an outdated saved password takes up to half a minute.
-/// - The previous network is left. The system may or may not return to it if
-///   joining fails.
+/// - The previous network is left, unless another Wi-Fi card is free to join.
+///   The system may or may not return to it if joining fails.
 ///
 /// # Errors
 ///
@@ -90,7 +91,10 @@ pub fn active() -> Result<Option<String>> {
 ///   keyring is locked.
 /// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
 ///   10 seconds for a new network and up to half a minute for a known one.
-/// - [`Error::Cancelled`]: [`leave`] was called for `ssid` in the meantime.
+///   Returned at once if this crate does not support such a `password`, e.g.
+///   because it is too short, even if it would not be needed.
+/// - [`Error::Cancelled`]: [`leave`] or [`forget`] was called for `ssid` in the
+///   meantime.
 /// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
 pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
     Nmcli::system().join(ssid, password)
@@ -123,6 +127,9 @@ pub fn leave(ssid: &str) -> Result<()> {
 
 /// Deletes everything saved for a WPA-Personal network, including its
 /// password. Disconnects if it is in use. Succeeds if nothing is saved.
+///
+/// Also cancels a running [`join`] of this network, in the same way as
+/// [`leave`].
 pub fn forget(ssid: &str) -> Result<()> {
     Nmcli::system().forget(ssid)
 }
