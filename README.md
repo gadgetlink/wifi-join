@@ -83,8 +83,8 @@ wrong although it is correct.
 | What | State |
 | --- | --- |
 | Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
-| Scan, join (WPA2, WPA3), wrong and changed password, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
-| All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
+| Scan, join (WPA2, WPA3), wrong and changed password, leave, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
+| All functions except `leave` with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
 | No password dialog of the desktop appears if a saved password is outdated | tried by hand with GNOME 51, not tested with KDE Plasma |

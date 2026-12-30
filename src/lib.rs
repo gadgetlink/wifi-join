@@ -91,8 +91,12 @@ pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
 }
 
 /// Leaves a network but keeps it saved, so that [`join`] works again without a
-/// password. A [`join`] of this network that is still running on another
-/// thread fails with [`Error::Other`].
+/// password.
+///
+/// Also stops a [`join`] on another thread that is already connecting to this
+/// network, which then fails with [`Error::Other`]. This is no reliable way to
+/// cancel it: as long as [`join`] is still searching for the network, up to a
+/// few seconds, there is nothing to stop and it connects afterwards.
 ///
 /// Does nothing if the computer is not connected to `ssid`. This way, a
 /// program that cleans up cannot disconnect a network which the computer has
@@ -101,8 +105,8 @@ pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
 ///
 /// The system decides what happens next. NetworkManager joins another network
 /// in range that is allowed to connect automatically, usually the previous
-/// one. It does not return to `ssid` on its own until that is joined again or
-/// the computer is restarted. To return to a certain network, remember
+/// one. It normally does not return to `ssid` on its own until that is joined
+/// again. To return to a certain network, remember
 /// [`active`] before joining, and [`join`] it after leaving.
 pub fn leave(ssid: &str) -> Result<()> {
     Nmcli::system().leave(ssid)
