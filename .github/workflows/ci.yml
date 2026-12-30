@@ -1,13 +1,16 @@
 name: CI
 
-# Runs when a pull request is opened and on every push to its branch.
+# Runs when a pull request is opened and on every push to its branch, and again
+# after the merge, because the badge in the README shows the state of main.
 on:
+  push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
-# A new push cancels the outdated run of the same pull request.
+# A new push cancels the outdated run of the same pull request or of main.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

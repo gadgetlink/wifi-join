@@ -1,5 +1,9 @@
 # wifi-join
 
+[![CI](https://github.com/gadgetlink/wifi-join/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gadgetlink/wifi-join/actions/workflows/ci.yml)
+[![Rust version](https://img.shields.io/badge/dynamic/toml?url=https://raw.githubusercontent.com/gadgetlink/wifi-join/main/Cargo.toml&query=%24.package.rust-version&suffix=%2B&label=rust&color=blue)](Cargo.toml)
+[![License](https://img.shields.io/github/license/gadgetlink/wifi-join)](LICENSE)
+
 A small Rust library that finds Wi-Fi networks, joins, leaves and forgets them.
 Made for programs that talk to devices with their own Wi-Fi hotspot.
 
