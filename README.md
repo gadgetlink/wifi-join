@@ -54,9 +54,9 @@ cargo run --example wifi -- scan
 - A known network whose password has changed takes up to half a minute,
   because NetworkManager tries the old password first.
 - New networks are saved, but the computer does not join them on its own.
-- If a saved password is outdated, NetworkManager would let the desktop ask for
-  a new one. `join` ends the attempt before that and returns
-  `PasswordRequired`, so that only your program asks.
+- If a saved password is outdated, NetworkManager lets the desktop ask for a new
+  one. `join` ends the attempt at once and returns `PasswordRequired`, so that
+  no dialog of the desktop gets in the way of yours.
 - A wrong password for a known network replaces the saved one.
 - If the program is killed while joining a new network, its saved profile can
   be left behind. `forget` removes it.
