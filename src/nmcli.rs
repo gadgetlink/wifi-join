@@ -17,9 +17,6 @@ use crate::parse::{Profile, display_args, password_file};
 /// Exit code of `nmcli` when its time limit was reached.
 const TIMEOUT_EXPIRED: i32 = 3;
 
-/// How often [`Nmcli::activate`] looks whether it was cancelled.
-const CANCEL_CHECK: Duration = Duration::from_millis(50);
-
 /// Where `nmcli` is and how long to wait for it. Tests use a stand-in
 /// program and shorter times.
 pub(crate) struct Nmcli {
@@ -31,6 +28,8 @@ pub(crate) struct Nmcli {
     /// Time the desktop's keyring gets to provide a password. Its password
     /// dialog can be open meanwhile.
     pub keyring_wait: Duration,
+    /// How often [`Nmcli::activate`] looks whether it was cancelled.
+    pub cancel_check: Duration,
     /// Shared by all calls in this process.
     pub joins: &'static RunningJoins,
 }
@@ -73,6 +72,7 @@ impl Nmcli {
             scan_wait: Duration::from_secs(3),
             monitor_start: Duration::from_millis(300),
             keyring_wait: Duration::from_secs(2),
+            cancel_check: Duration::from_millis(50),
             joins: &JOINS,
         }
     }
@@ -161,7 +161,7 @@ impl Nmcli {
         let mut keyring = (credentials.is_none() && profile.in_keyring)
             .then(|| KeyringWait::new(self.keyring_wait));
         loop {
-            let event = events.recv_timeout(CANCEL_CHECK);
+            let event = events.recv_timeout(self.cancel_check);
             // Also if it has just succeeded.
             if join.is_cancelled() {
                 self.stop_connecting(uuid);

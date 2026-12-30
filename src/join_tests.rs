@@ -45,6 +45,7 @@ impl Fake {
                 scan_wait: Duration::ZERO,
                 monitor_start: Duration::ZERO,
                 keyring_wait: Duration::ZERO,
+                cancel_check: Duration::from_millis(5),
                 // Not shared, because tests run in parallel.
                 joins: Box::leak(Box::new(RunningJoins::new())),
             },
@@ -122,6 +123,27 @@ impl Fake {
             action().unwrap();
             // Otherwise the join was not cancelled but ended by itself.
             assert!(start.elapsed() < LONG / 2);
+            join.join().unwrap()
+        })
+    }
+
+    /// Joins "Home" and cancels it exactly while `nmcli` works on `call`.
+    fn cancel_at(&self, call: &str) -> Result<()> {
+        let wait_until = |done: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                assert!(start.elapsed() < LONG / 2, "{call}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        self.write("wait-at", call);
+        std::thread::scope(|scope| {
+            let join = scope.spawn(|| self.nmcli.join("Home", Some(PASSWORD)));
+            wait_until(&|| self.read("args").contains(call));
+            let leave = scope.spawn(|| self.nmcli.leave("Home"));
+            wait_until(&|| self.nmcli.joins.is_cancelling());
+            fs::remove_file(self.dir.join("wait-at")).unwrap();
+            leave.join().unwrap().unwrap();
             join.join().unwrap()
         })
     }
@@ -488,6 +510,24 @@ fn a_cancelled_join_keeps_a_known_profile() {
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
     assert!(fake.was_called("<connection><down><uuid><u1>"));
     assert_eq!(fake.profiles(), ["u1"]);
+}
+
+#[test]
+fn a_join_that_succeeds_while_being_cancelled_is_undone() {
+    let mut fake = Fake::new("70:Home:WPA2\n");
+    fake.nmcli.cancel_check = LONG; // notices it only when nmcli has ended
+    let result = fake.cancel_at("<connection><up><uuid><new-1>");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(fake.was_called("<connection><down><uuid><new-1>"));
+    assert!(fake.profiles().is_empty());
+}
+
+#[test]
+fn a_join_that_fails_while_being_cancelled_reports_that_it_was_cancelled() {
+    let fake = Fake::new("70:Home:WPA2\n");
+    fake.write("add-error", "refused");
+    let result = fake.cancel_at("<connection><add>");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
 }
 
 #[test]
