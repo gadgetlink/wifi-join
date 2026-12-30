@@ -25,6 +25,7 @@
 //! - Passwords are never part of command lines, logs or errors. Only
 //!   NetworkManager saves them, in its own profile.
 
+mod cancel;
 mod error;
 mod join;
 mod monitor;
@@ -85,6 +86,7 @@ pub fn active() -> Result<Option<String>> {
 ///   password or it is no longer accepted.
 /// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
 ///   10 seconds for a new network and up to half a minute for a known one.
+/// - [`Error::Cancelled`]: [`leave`] was called for `ssid` in the meantime.
 /// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
 pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
     Nmcli::system().join(ssid, password)
@@ -93,12 +95,15 @@ pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
 /// Leaves a network but keeps it saved, so that [`join`] works again without a
 /// password.
 ///
-/// Also stops a [`join`] on another thread that is already connecting to this
-/// network, which then fails with [`Error::Other`]. This is no reliable way to
-/// cancel it: as long as [`join`] is still searching for the network, up to a
-/// few seconds, there is nothing to stop and it connects afterwards.
+/// Also cancels a [`join`] of this network that is running on another thread,
+/// no matter how far it has got. It returns [`Error::Cancelled`], and a network
+/// that was new is not saved. `leave` waits for that, so [`join`] can be called
+/// again right afterwards. Not affected is a [`join`] that has not begun yet,
+/// for example because its thread is still starting. A [`join`] in another
+/// process is stopped only if it is already connecting, and fails with
+/// [`Error::Other`].
 ///
-/// Does nothing if the computer is not connected to `ssid`. This way, a
+/// Otherwise does nothing if the computer is not connected to `ssid`. This way, a
 /// program that cleans up cannot disconnect a network which the computer has
 /// changed to in the meantime. Unlike [`join`], this works for open and
 /// company networks as well.

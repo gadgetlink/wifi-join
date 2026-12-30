@@ -21,6 +21,9 @@ pub enum Error {
     /// no longer accepted.
     #[error("a Wi-Fi password is required")]
     PasswordRequired,
+    /// [`leave`](crate::leave) was called for the same network while joining.
+    #[error("joining the Wi-Fi network was cancelled")]
+    Cancelled,
     /// Any other failure, with a description for logs. The text may change
     /// between versions, do not match on it.
     #[error("{0}")]

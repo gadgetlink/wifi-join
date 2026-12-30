@@ -13,6 +13,7 @@
 | `src/parse.rs` | Reine Funktionen: Ausgabe von `nmcli` lesen, Eingabe aufbereiten |
 | `src/nmcli.rs` | `nmcli` starten, Verbindungsversuch überwachen |
 | `src/monitor.rs` | Passwortabfragen in der Ausgabe von `nmcli device monitor` zählen |
+| `src/cancel.rs` | Laufende `join`-Aufrufe merken und abbrechen |
 | `src/join.rs` | Abläufe: suchen, beitreten, verlassen, vergessen |
 | `tests/fake-nmcli.sh` | Ersatz für `nmcli` in den Tests aus `src/join_tests.rs` |
 

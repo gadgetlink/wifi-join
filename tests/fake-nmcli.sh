@@ -7,6 +7,7 @@
 #   correct        the passwd-file line the network accepts
 #   up-error       makes "connection up" fail with this text
 #   up-timeout     makes "connection up" reach its time limit
+#   up-hangs       makes "connection up" run until "connection down"
 #   active-profiles  output of the UUID,TYPE list of active profiles
 #   down-error     makes "connection down" fail. With the text "already ended",
 #                  the profile is no longer active afterwards
@@ -36,7 +37,17 @@ timeout_expired() {
     exit 3
 }
 
+# The limit only protects the tests.
+wait_for_down() {
+    for _ in $(seq 1000); do
+        [ -e "$dir/down" ] && fail "Disconnected by user"
+        sleep 0.02
+    done
+    timeout_expired
+}
+
 up() {
+    [ -e "$dir/up-hangs" ] && wait_for_down
     [ -e "$dir/up-timeout" ] && timeout_expired
     [ -e "$dir/up-error" ] && fail "$(cat "$dir/up-error")"
     saved=$(cat "$dir/secrets/$1" 2>/dev/null)
@@ -63,12 +74,8 @@ up() {
     fi
     [ -n "$given" ] && need_authentication
     # The real one would ask again and again. Asking just once more shows
-    # whether that is enough. The limit only protects the tests.
-    for _ in $(seq 200); do
-        [ -e "$dir/down" ] && fail "Disconnected by user"
-        sleep 0.02
-    done
-    timeout_expired
+    # whether that is enough.
+    wait_for_down
 }
 
 case "$*" in
