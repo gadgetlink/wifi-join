@@ -94,6 +94,7 @@ wrong although it is correct.
 | All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
+| Password in the desktop's keyring: right, outdated, missing | tried by hand with GNOME 51, not tested with KDE Plasma |
 | No password dialog of the desktop appears if a saved password is outdated | tried by hand with GNOME 51, not tested with KDE Plasma |
 
 ## License
