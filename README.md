@@ -78,7 +78,7 @@ wrong although it is correct.
 | --- | --- |
 | Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
 | Scan, join (WPA2, WPA3), wrong and changed password, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
-| All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand before the last fixes, on Fedora 45 with an Intel Wi-Fi card |
+| All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
 | Interaction with password dialogs of the desktop | not tested |
