@@ -32,3 +32,18 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  # The oldest version promised by `rust-version` in Cargo.toml. Keep both equal.
+  oldest-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust 1.88
+        run: rustup toolchain install 1.88 --profile minimal
+      - name: Build
+        run: cargo +1.88 build --all-targets --locked
+      - name: Test
+        run: cargo +1.88 test --locked
