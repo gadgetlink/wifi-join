@@ -2,7 +2,7 @@
 
 ## Projekt
 
-- Zweck: Rust-Bibliothek, die WLAN-Netze sucht, ihnen beitritt und sie vergisst. Bisher nur Linux mit NetworkManager (`nmcli`).
+- Zweck: Rust-Bibliothek, die WLAN-Netze sucht, ihnen beitritt, sie verlässt und vergisst. Bisher nur Linux mit NetworkManager (`nmcli`).
 - Sprache und Version: Rust, Edition 2024
 - Einstiegspunkt: `src/lib.rs`
 - Erster Nutzer: `insta360-stream`. Der Crate bleibt trotzdem allgemein: nichts über Kameras, keine SSID-Muster.
@@ -13,7 +13,7 @@
 | `src/parse.rs` | Reine Funktionen: Ausgabe von `nmcli` lesen, Eingabe aufbereiten |
 | `src/nmcli.rs` | `nmcli` starten, Verbindungsversuch überwachen |
 | `src/monitor.rs` | Passwortabfragen in der Ausgabe von `nmcli device monitor` zählen |
-| `src/join.rs` | Abläufe: suchen, beitreten, vergessen |
+| `src/join.rs` | Abläufe: suchen, beitreten, verlassen, vergessen |
 | `tests/fake-nmcli.sh` | Ersatz für `nmcli` in den Tests aus `src/join_tests.rs` |
 
 ## Befehle
@@ -41,7 +41,7 @@
 ## Bekannte Fallen
 
 - Falsch: das Passwort als Argument übergeben, protokollieren oder in eine Datei schreiben. Richtig: über stdin an `passwd-file /dev/stdin`. Grund: Argumente stehen in der Prozessliste.
-- Falsch: am echten Rechner ungefragt verbinden, trennen oder Profile ändern, auch über `examples/wifi.rs` mit `join` oder `forget`. Richtig: vorher fragen. Grund: Der Rechner verliert sonst das Internet.
+- Falsch: am echten Rechner ungefragt verbinden, trennen oder Profile ändern, auch über `examples/wifi.rs` mit `join`, `leave` oder `forget`. Richtig: vorher fragen. Grund: Der Rechner verliert sonst das Internet.
 - Falsch: das echte `nmcli` in einem automatischen Test aufrufen. Richtig: `tests/fake-nmcli.sh`.
 - Falsch: aus bestandenen Tests schließen, dass das Verbinden klappt. Richtig: „nur gegen den Ersatz getestet“ angeben.
 - Falsch: bei falschem Passwort auf eine Meldung von `nmcli` warten. Richtig: Rückfragen im `nmcli device monitor` zählen. Grund: NetworkManager fragt bis zum Zeitlimit von 90 s immer wieder nach.

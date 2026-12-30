@@ -7,6 +7,9 @@
 #   correct        the passwd-file line the network accepts
 #   up-error       makes "connection up" fail with this text
 #   up-timeout     makes "connection up" reach its time limit
+#   active-profiles  output of the UUID,TYPE list of active profiles
+#   down-error     makes "connection down" fail. With the text "already ended",
+#                  the profile is no longer active afterwards
 #   profiles/UUID  details of a saved profile
 #   secrets/UUID   its saved passwd-file line
 #
@@ -80,6 +83,7 @@ case "$*" in
     done
     exit 0
     ;;
+"-t -f UUID,TYPE connection show --active") cat "$dir/active-profiles" ;;
 "-t -f "*" connection show uuid "*) cat "$dir/profiles/$7" ;;
 "connection add type wifi con-name "*)
     printf 'connection.id:%s\n802-11-wireless.ssid:%s\n802-11-wireless-security.key-mgmt:wpa-psk\n' \
@@ -87,7 +91,14 @@ case "$*" in
     echo "Connection '$6' (new-1) successfully added."
     ;;
 "connection up uuid "*) up "$4" "$5" "$6" ;;
-"connection down uuid "*) touch "$dir/down" ;;
+"connection down uuid "*)
+    touch "$dir/down"
+    if [ -e "$dir/down-error" ]; then
+        [ "$(cat "$dir/down-error")" = "already ended" ] && : >"$dir/active-profiles"
+        echo "Error: '$4' is not an active connection." >&2
+        exit 10
+    fi
+    ;;
 "connection delete uuid "*) rm "$dir/profiles/$4" ;;
 *)
     echo "Error: unexpected call: $*" >&2

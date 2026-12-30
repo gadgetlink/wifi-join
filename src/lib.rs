@@ -1,4 +1,4 @@
-//! Find, join and forget Wi-Fi networks with a shared password
+//! Find, join, leave and forget Wi-Fi networks with a shared password
 //! (WPA-Personal: WPA2 and WPA3).
 //!
 //! Works on Linux with NetworkManager. Elsewhere every function returns
@@ -88,6 +88,24 @@ pub fn active() -> Result<Option<String>> {
 /// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
 pub fn join(ssid: &str, password: Option<&str>) -> Result<()> {
     Nmcli::system().join(ssid, password)
+}
+
+/// Leaves a network but keeps it saved, so that [`join`] works again without a
+/// password. A [`join`] of this network that is still running on another
+/// thread fails with [`Error::Other`].
+///
+/// Does nothing if the computer is not connected to `ssid`. This way, a
+/// program that cleans up cannot disconnect a network which the computer has
+/// changed to in the meantime. Unlike [`join`], this works for open and
+/// company networks as well.
+///
+/// The system decides what happens next. NetworkManager joins another network
+/// in range that is allowed to connect automatically, usually the previous
+/// one. It does not return to `ssid` on its own until that is joined again or
+/// the computer is restarted. To return to a certain network, remember
+/// [`active`] before joining, and [`join`] it after leaving.
+pub fn leave(ssid: &str) -> Result<()> {
+    Nmcli::system().leave(ssid)
 }
 
 /// Deletes everything saved for a WPA-Personal network, including its

@@ -45,7 +45,7 @@ impl Fake {
         };
         fake.write("networks", networks);
         fake.write("correct", PASSWORD_LINE);
-        for file in ["active", "args", "stdin", "events"] {
+        for file in ["active", "active-profiles", "args", "stdin", "events"] {
             fake.write(file, "");
         }
         fake
@@ -290,6 +290,67 @@ fn already_connected_does_nothing() {
     fake.write("active", "yes:Home\n");
     fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
     assert!(!fake.read("args").contains("<connection>"));
+}
+
+#[test]
+fn leave_disconnects_and_keeps_the_profile() {
+    let fake = Fake::new("");
+    fake.save("u1", "Home", 1, "");
+    fake.save("u2", "Home", 2, "");
+    fake.write("active-profiles", "e:802-3-ethernet\nu2:802-11-wireless\n");
+    fake.nmcli.leave("Home").unwrap();
+    assert!(fake.was_called("<connection><down><uuid><u2>"));
+    assert!(!fake.was_called("<connection><down><uuid><u1>"));
+    assert_eq!(fake.profiles(), ["u1", "u2"]);
+}
+
+#[test]
+fn leave_does_not_touch_another_network() {
+    let fake = Fake::new("");
+    fake.save("u1", "Home", 1, "");
+    fake.save("u2", "Other", 2, "");
+    fake.nmcli.leave("Home").unwrap(); // not connected at all
+    fake.write("active-profiles", "u2:802-11-wireless\n");
+    fake.nmcli.leave("Home").unwrap();
+    assert!(!fake.read("args").contains("<down>"));
+}
+
+#[test]
+fn leave_works_for_open_networks_but_not_for_the_own_hotspot() {
+    let fake = Fake::new("");
+    let open = "connection.id:a\n802-11-wireless.ssid:Cafe\n";
+    fake.write("profiles/open", open);
+    fake.write("profiles/own", &format!("{open}802-11-wireless.mode:ap\n"));
+    fake.write(
+        "active-profiles",
+        "own:802-11-wireless\nopen:802-11-wireless\n",
+    );
+    fake.nmcli.leave("Cafe").unwrap();
+    assert!(fake.was_called("<connection><down><uuid><open>"));
+    assert!(!fake.was_called("<connection><down><uuid><own>"));
+}
+
+#[test]
+fn leave_reports_errors_only_if_still_connected() {
+    let fake = Fake::new("");
+    fake.save("u1", "Home", 1, "");
+    fake.write("active-profiles", "u1:802-11-wireless\n");
+    fake.write("down-error", "refused");
+    let error = fake.nmcli.leave("Home").unwrap_err();
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    fake.write("down-error", "already ended");
+    fake.nmcli.leave("Home").unwrap();
+}
+
+#[test]
+fn forget_ignores_open_networks() {
+    let fake = Fake::new("");
+    fake.write(
+        "profiles/open",
+        "connection.id:a\n802-11-wireless.ssid:Cafe\n",
+    );
+    fake.nmcli.forget("Cafe").unwrap();
+    assert_eq!(fake.profiles(), ["open"]);
 }
 
 #[test]
