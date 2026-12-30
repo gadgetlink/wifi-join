@@ -42,6 +42,11 @@ impl Nmcli {
 
     /// See [`crate::active`].
     pub fn active(&self) -> Result<Option<String>> {
+        Ok(self.all_active()?.into_iter().next())
+    }
+
+    /// The networks of all Wi-Fi cards.
+    fn all_active(&self) -> Result<Vec<String>> {
         self.run(&[
             "-t",
             "-f",
@@ -52,7 +57,7 @@ impl Nmcli {
             "--rescan",
             "no",
         ])
-        .map(|output| parse::active_ssid(&output))
+        .map(|output| parse::active_ssids(&output))
     }
 
     /// See [`crate::join`].
@@ -72,7 +77,7 @@ impl Nmcli {
     }
 
     fn join_steps(&self, running: &RunningJoin, ssid: &str, password: Option<&str>) -> Result<()> {
-        if self.active()?.as_deref() == Some(ssid) {
+        if self.all_active()?.iter().any(|active| active == ssid) {
             info!("already connected to '{ssid}'");
             return Ok(());
         }

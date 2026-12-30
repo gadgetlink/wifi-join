@@ -384,9 +384,12 @@ fn open_and_company_networks_are_refused() {
 #[test]
 fn already_connected_does_nothing() {
     let fake = Fake::new("70:Home:WPA2\n");
-    fake.write("active", "yes:Home\n");
-    fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
-    assert!(!fake.read("args").contains("<connection>"));
+    // The second line is from another Wi-Fi card.
+    for active in ["yes:Home\n", "yes:Other\nyes:Home\n"] {
+        fake.write("active", active);
+        fake.nmcli.join("Home", Some(PASSWORD)).unwrap();
+        assert!(!fake.read("args").contains("<connection>"), "{active}");
+    }
 }
 
 #[test]

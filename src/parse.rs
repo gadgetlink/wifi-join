@@ -85,12 +85,16 @@ pub(crate) fn strongest_per_ssid(mut points: Vec<AccessPoint>) -> Vec<AccessPoin
     points
 }
 
-/// Reads `ACTIVE:SSID` lines and returns the SSID of the active one.
-pub(crate) fn active_ssid(output: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let mut fields = split_terse(line).into_iter();
-        (fields.next()? == "yes").then(|| fields.next())?
-    })
+/// Reads `ACTIVE:SSID` lines and returns the SSIDs of the active ones, one for
+/// each connected Wi-Fi card.
+pub(crate) fn active_ssids(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = split_terse(line).into_iter();
+            (fields.next()? == "yes").then(|| fields.next())?
+        })
+        .collect()
 }
 
 /// Reads `UUID:TYPE` lines and returns the UUIDs of Wi-Fi profiles.
@@ -248,10 +252,10 @@ mod tests {
     }
 
     #[test]
-    fn active_ssid_is_the_yes_line() {
-        assert_eq!(active_ssid("no:a\nyes:b\\:c\n").as_deref(), Some("b:c"));
-        assert_eq!(active_ssid("no:yes\n"), None);
-        assert_eq!(active_ssid(""), None);
+    fn active_ssids_are_the_yes_lines() {
+        assert_eq!(active_ssids("no:a\nyes:b\\:c\nyes:d\n"), ["b:c", "d"]);
+        assert!(active_ssids("no:yes\n").is_empty());
+        assert!(active_ssids("").is_empty());
     }
 
     #[test]

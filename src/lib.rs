@@ -61,7 +61,8 @@ pub fn scan() -> Result<Vec<Network>> {
 }
 
 /// Returns the SSID of the network the computer is connected to, if any.
-/// A connection that is still being established does not count.
+/// A connection that is still being established does not count. If several
+/// Wi-Fi cards are connected, it is the network of one of them.
 pub fn active() -> Result<Option<String>> {
     Nmcli::system().active()
 }
@@ -69,7 +70,7 @@ pub fn active() -> Result<Option<String>> {
 /// Joins a network and waits until the connection is ready.
 ///
 /// `password` can be `None` for a known network. Does nothing if the computer
-/// is already connected to `ssid`.
+/// is already connected to `ssid`, with any of its Wi-Fi cards.
 ///
 /// - A new network is saved, but the computer will not join it on its own
 ///   later. If joining fails, it is not saved.
