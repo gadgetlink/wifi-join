@@ -91,8 +91,8 @@ pub fn active() -> Result<Option<String>> {
 ///   keyring is locked.
 /// - [`Error::WrongPassword`]: `password` was rejected. This takes about 5 to
 ///   10 seconds for a new network and up to half a minute for a known one.
-///   Returned at once if no network can have this `password`, e.g. because it is
-///   too short, even if it would not be needed.
+///   Returned at once if this crate does not support such a `password`, e.g.
+///   because it is too short, even if it would not be needed.
 /// - [`Error::Cancelled`]: [`leave`] or [`forget`] was called for `ssid` in the
 ///   meantime.
 /// - [`Error::Other`]: e.g. an open network, or no IP address was assigned.
