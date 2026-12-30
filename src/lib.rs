@@ -79,8 +79,8 @@ pub fn active() -> Result<Option<String>> {
 ///   it, *even if it is wrong too*. A password in the desktop's keyring is not
 ///   replaced: `password` is then used once, instead of the saved one.
 /// - Replacing an outdated saved password takes up to half a minute.
-/// - The previous network is left. The system may or may not return to it if
-///   joining fails.
+/// - The previous network is left, unless another Wi-Fi card is free to join.
+///   The system may or may not return to it if joining fails.
 ///
 /// # Errors
 ///
