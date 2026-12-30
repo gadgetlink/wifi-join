@@ -9,6 +9,17 @@ use std::time::{Duration, Instant};
 /// 16 s in all measurements. 2 s are left for inaccurate timers.
 const NO_ANSWER: Duration = Duration::from_secs(23);
 
+/// What a line of the output means for the password of one connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// NetworkManager asks for the password for the n-th time.
+    Requested(usize),
+    /// It asks again only because the access point did not answer.
+    NoAnswer,
+    /// It goes on connecting, so it needs no password at the moment.
+    Continued,
+}
+
 /// Counts how often NetworkManager asks for the password of one connection.
 pub(crate) struct PasswordRequests {
     /// Name of the profile, as printed by `nmcli`.
@@ -33,10 +44,10 @@ impl PasswordRequests {
         }
     }
 
-    /// Reads one line like `wlan0: connecting (need authentication)`. If it
-    /// is a request for the password, returns how many there were so far.
-    /// `now` is the time at which the line was printed.
-    pub fn read(&mut self, line: &str, now: Instant) -> Option<usize> {
+    /// Reads one line like `wlan0: connecting (need authentication)`. Returns
+    /// `None` if it has nothing to do with this connection attempt. `now` is
+    /// the time at which the line was printed.
+    pub fn read(&mut self, line: &str, now: Instant) -> Option<Step> {
         let (name, event) = line.split_once(": ")?;
         let device = self.devices.entry(name.to_owned()).or_default();
         if let Some(connection) = event.strip_prefix("using connection '") {
@@ -48,18 +59,21 @@ impl PasswordRequests {
         if event == "connecting (configuring)" {
             device.configuring_since = Some(now);
         }
-        if event != "connecting (need authentication)" || device.other_connection {
+        if device.other_connection || !event.starts_with("connecting (") {
             return None;
+        }
+        if event != "connecting (need authentication)" {
+            return Some(Step::Continued);
         }
         let no_answer = device
             .configuring_since
             .take()
             .is_some_and(|since| now.duration_since(since) >= NO_ANSWER);
         if no_answer {
-            return None;
+            return Some(Step::NoAnswer);
         }
         device.requests += 1;
-        Some(device.requests)
+        Some(Step::Requested(device.requests))
     }
 }
 
@@ -74,13 +88,16 @@ mod tests {
         let now = Instant::now();
         let mut requests = PasswordRequests::new("Home");
         assert_eq!(requests.read("wlan0: using connection 'Home'", now), None);
-        assert_eq!(requests.read(REQUEST, now), Some(1));
-        assert_eq!(requests.read("wlan0: connecting (prepare)", now), None);
+        assert_eq!(requests.read(REQUEST, now), Some(Step::Requested(1)));
+        assert_eq!(
+            requests.read("wlan0: connecting (prepare)", now),
+            Some(Step::Continued)
+        );
         assert_eq!(
             requests.read("wlan1: connecting (need authentication)", now),
-            Some(1)
+            Some(Step::Requested(1))
         );
-        assert_eq!(requests.read(REQUEST, now), Some(2));
+        assert_eq!(requests.read(REQUEST, now), Some(Step::Requested(2)));
         assert_eq!(requests.read("garbage", now), None);
     }
 
@@ -89,14 +106,15 @@ mod tests {
         let now = Instant::now();
         let mut requests = PasswordRequests::new("it's: Home");
         // The monitor started too late to see which connection this is.
-        assert_eq!(requests.read(REQUEST, now), Some(1));
+        assert_eq!(requests.read(REQUEST, now), Some(Step::Requested(1)));
         assert_eq!(requests.read("wlan0: using connection 'Phone'", now), None);
         assert_eq!(requests.read(REQUEST, now), None);
+        assert_eq!(requests.read("wlan0: connecting (prepare)", now), None);
         assert_eq!(
             requests.read("wlan0: using connection 'it's: Home'", now),
             None
         );
-        assert_eq!(requests.read(REQUEST, now), Some(1));
+        assert_eq!(requests.read(REQUEST, now), Some(Step::Requested(1)));
     }
 
     #[test]
@@ -104,11 +122,11 @@ mod tests {
         let start = Instant::now();
         let after = |seconds| start + Duration::from_secs(seconds);
         let mut requests = PasswordRequests::new("Home");
-        assert_eq!(requests.read(REQUEST, start), Some(1));
+        assert_eq!(requests.read(REQUEST, start), Some(Step::Requested(1)));
         requests.read("wlan0: connecting (configuring)", start);
-        assert_eq!(requests.read(REQUEST, after(25)), None);
+        assert_eq!(requests.read(REQUEST, after(25)), Some(Step::NoAnswer));
         // The next attempt is measured on its own.
         requests.read("wlan0: connecting (configuring)", after(25));
-        assert_eq!(requests.read(REQUEST, after(41)), Some(2));
+        assert_eq!(requests.read(REQUEST, after(41)), Some(Step::Requested(2)));
     }
 }

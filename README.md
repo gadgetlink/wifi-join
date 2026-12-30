@@ -63,6 +63,11 @@ cargo run --example wifi -- scan
   one. `join` ends the attempt at once and returns `PasswordRequired`, so that
   no dialog of the desktop gets in the way of yours.
 - A wrong password for a known network replaces the saved one.
+- The desktop can keep a password in its own keyring instead of NetworkManager
+  ("only for this user"). `join` without a password then waits up to 2 seconds
+  for the keyring. If it does not have the password, the desktop's password
+  dialog is open for that time. A locked keyring counts as `PasswordRequired`.
+  A password given to `join` is used once and not saved in the keyring.
 - If the program is killed while joining a new network, its saved profile can
   be left behind. `forget` removes it.
 
