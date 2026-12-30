@@ -3,17 +3,21 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, warn};
 
+use crate::cancel::{RunningJoin, RunningJoins};
 use crate::error::{Error, Result};
 use crate::monitor::PasswordRequests;
 use crate::parse::{Profile, display_args, password_file};
 
 /// Exit code of `nmcli` when its time limit was reached.
 const TIMEOUT_EXPIRED: i32 = 3;
+
+/// How often [`Nmcli::activate`] looks whether it was cancelled.
+const CANCEL_CHECK: Duration = Duration::from_millis(50);
 
 /// Where `nmcli` is and how long to wait for it. Tests use a stand-in
 /// program and shorter times.
@@ -23,6 +27,8 @@ pub(crate) struct Nmcli {
     pub scan_wait: Duration,
     /// Time `nmcli device monitor` gets to start before connecting.
     pub monitor_start: Duration,
+    /// Shared by all calls in this process.
+    pub joins: &'static RunningJoins,
 }
 
 /// A password for [`Nmcli::activate`]. Has no `Debug` on purpose.
@@ -57,10 +63,12 @@ impl Drop for Running {
 impl Nmcli {
     /// The installed `nmcli`.
     pub fn system() -> Self {
+        static JOINS: RunningJoins = RunningJoins::new();
         Self {
             program: PathBuf::from("nmcli"),
             scan_wait: Duration::from_secs(3),
             monitor_start: Duration::from_millis(300),
+            joins: &JOINS,
         }
     }
 
@@ -96,7 +104,12 @@ impl Nmcli {
     /// it again, `nmcli` gives the same answer, and so on until the time
     /// limit of 90 s. Therefore `nmcli device monitor` runs alongside and the
     /// requests are counted, see [`Credentials::rejected_at`].
-    pub fn activate(&self, profile: &Profile, credentials: Option<Credentials>) -> Result<()> {
+    pub fn activate(
+        &self,
+        join: &RunningJoin,
+        profile: &Profile,
+        credentials: Option<Credentials>,
+    ) -> Result<()> {
         let uuid = profile.uuid.as_str();
         let (sender, events) = mpsc::channel();
 
@@ -113,7 +126,7 @@ impl Nmcli {
             std::thread::spawn(move || report_password_requests(output, requests, &sender));
         }
         // A late start only delays the detection by one request.
-        std::thread::sleep(self.monitor_start);
+        join.wait(self.monitor_start)?;
 
         let mut args = vec!["connection", "up", "uuid", uuid];
         if credentials.is_some() {
@@ -140,7 +153,20 @@ impl Nmcli {
             debug!("nmcli did not read the password: {error}");
         }
 
-        for event in events {
+        loop {
+            let event = events.recv_timeout(CANCEL_CHECK);
+            // Also if it has just succeeded.
+            if join.is_cancelled() {
+                self.stop_connecting(uuid);
+                return Err(Error::Cancelled);
+            }
+            let event = match event {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Error::Other("nmcli ended without a result".to_owned()));
+                }
+            };
             match (event, &credentials) {
                 (Event::PasswordRequest(count), Some(credentials))
                     if count >= credentials.rejected_at =>
@@ -171,7 +197,6 @@ impl Nmcli {
                 (Event::PasswordRequest(_) | Event::PasswordMissing, _) => {}
             }
         }
-        Err(Error::Other("nmcli ended without a result".to_owned()))
     }
 
     /// Ends a connection attempt that would otherwise go on in

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use tracing::{debug, info, warn};
 
 use crate::Network;
+use crate::cancel::RunningJoin;
 use crate::error::{Error, Result};
 use crate::nmcli::{Credentials, Nmcli};
 use crate::parse::{self, AccessPoint, Profile};
@@ -21,7 +22,8 @@ const REJECTED_AT_SAVED: usize = 4;
 impl Nmcli {
     /// See [`crate::scan`].
     pub fn scan(&self) -> Result<Vec<Network>> {
-        self.rescan();
+        self.request_scan();
+        std::thread::sleep(self.scan_wait);
         let points = self.access_points()?;
         let known: HashSet<String> = self
             .profiles()?
@@ -58,17 +60,30 @@ impl Nmcli {
         if password.is_some_and(|password| !parse::is_possible_password(password)) {
             return Err(Error::WrongPassword);
         }
+        let running = self.joins.start(ssid);
+        match self.join_steps(&running, ssid, password) {
+            // It can also fail for another reason just before it notices.
+            Err(_) if running.is_cancelled() => {
+                info!("joining '{ssid}' was cancelled");
+                Err(Error::Cancelled)
+            }
+            result => result,
+        }
+    }
+
+    fn join_steps(&self, running: &RunningJoin, ssid: &str, password: Option<&str>) -> Result<()> {
         if self.active()?.as_deref() == Some(ssid) {
             info!("already connected to '{ssid}'");
             return Ok(());
         }
-        let points = self.find(ssid)?;
+        let points = self.find(running, ssid)?;
         // Of several profiles, the one used last is most likely to work.
         let saved = self
             .profiles_of(ssid)?
             .into_iter()
             .max_by_key(|profile| profile.last_used);
 
+        running.check()?;
         info!("connecting to '{ssid}' ...");
         match (saved, password) {
             (Some(profile), password) => {
@@ -76,7 +91,7 @@ impl Nmcli {
                     password,
                     rejected_at: REJECTED_AT_SAVED,
                 });
-                self.activate(&profile, credentials)?;
+                self.activate(running, &profile, credentials)?;
             }
             (None, _) if !points.iter().any(AccessPoint::is_personal) => {
                 return Err(Error::Other(
@@ -84,7 +99,7 @@ impl Nmcli {
                 ));
             }
             (None, None) => return Err(Error::PasswordRequired),
-            (None, Some(password)) => self.join_new(ssid, password)?,
+            (None, Some(password)) => self.join_new(running, ssid, password)?,
         }
         info!("connected to '{ssid}'");
         Ok(())
@@ -100,6 +115,7 @@ impl Nmcli {
 
     /// See [`crate::leave`].
     pub fn leave(&self, ssid: &str) -> Result<()> {
+        self.joins.cancel(ssid);
         for profile in self.active_profiles_of(ssid)? {
             if let Err(error) = self.run(&["connection", "down", "uuid", &profile.uuid]) {
                 // It may have ended by itself in the meantime.
@@ -114,7 +130,7 @@ impl Nmcli {
 
     /// Creates a profile and connects with it. If that fails, the profile is
     /// deleted again.
-    fn join_new(&self, ssid: &str, password: &str) -> Result<()> {
+    fn join_new(&self, running: &RunningJoin, ssid: &str, password: &str) -> Result<()> {
         let output = self.run(&[
             "connection",
             "add",
@@ -141,6 +157,7 @@ impl Nmcli {
             personal: true,
         };
         let result = self.activate(
+            running,
             &profile,
             Some(Credentials {
                 password,
@@ -160,14 +177,13 @@ impl Nmcli {
         self.run(&["connection", "delete", "uuid", uuid]).map(drop)
     }
 
-    /// Asks for a new scan and waits for it.
-    fn rescan(&self) {
+    /// Asks for a new scan, which takes about [`Nmcli::scan_wait`].
+    fn request_scan(&self) {
         // Refused if a scan is running or Wi-Fi is off. Then the last results
         // are used.
         if let Err(error) = self.run(&["device", "wifi", "rescan"]) {
             debug!("no new scan: {error}");
         }
-        std::thread::sleep(self.scan_wait);
     }
 
     fn access_points(&self) -> Result<Vec<AccessPoint>> {
@@ -186,7 +202,7 @@ impl Nmcli {
 
     /// Access points of one network. Scans only if it is not in the last
     /// results.
-    fn find(&self, ssid: &str) -> Result<Vec<AccessPoint>> {
+    fn find(&self, running: &RunningJoin, ssid: &str) -> Result<Vec<AccessPoint>> {
         let visible = || -> Result<Vec<AccessPoint>> {
             let mut points = self.access_points()?;
             points.retain(|point| point.ssid == ssid);
@@ -194,7 +210,8 @@ impl Nmcli {
         };
         let mut points = visible()?;
         if points.is_empty() {
-            self.rescan();
+            self.request_scan();
+            running.wait(self.scan_wait)?;
             points = visible()?;
         }
         if points.is_empty() {

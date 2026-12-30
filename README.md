@@ -35,7 +35,7 @@ match wifi_join::join("My Network", None) {
 | `scan()` | Networks in range, strongest first, each SSID once |
 | `active()` | SSID of the current network |
 | `join(ssid, password)` | Join a new network, or a known one without a password |
-| `leave(ssid)` | Disconnect, but keep the network saved |
+| `leave(ssid)` | Disconnect or cancel a running `join`, but keep a known network saved |
 | `forget(ssid)` | Delete the saved network |
 
 To try it out, see [`examples/wifi.rs`](examples/wifi.rs):
@@ -48,6 +48,8 @@ cargo run --example wifi -- scan
 
 - All functions block, `join` for up to 90 seconds. Call them on another
   thread in a GUI or async program, and run only one `join` at a time.
+- To cancel a running `join`, call `leave` with the same SSID on another thread.
+  `join` then returns `Error::Cancelled`.
 - Joining leaves the current network. The hotspot of a device usually has no
   internet access.
 - Right after Wi-Fi is switched on, or a hotspot appears, the first scan can
@@ -83,7 +85,7 @@ wrong although it is correct.
 | What | State |
 | --- | --- |
 | Order and content of the `nmcli` calls | automated tests with a stand-in for `nmcli` |
-| Scan, join (WPA2, WPA3), wrong and changed password, leave, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
+| Scan, join (WPA2, WPA3), wrong and changed password, leave, cancel, forget | tried by hand with NetworkManager 1.58.1 and simulated radios |
 | All functions with the WPA2 hotspot of an Insta360 X5 | tried by hand on Fedora 45 with an Intel Wi-Fi card |
 | WPA3 and other devices on real hardware | not tested |
 | Other versions of NetworkManager | not tested |
